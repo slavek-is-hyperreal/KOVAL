@@ -4,6 +4,7 @@
 //! Both the worker (`worker::run_job`) and `POST /plan` use these functions, so
 //! a plan cannot drift from the build. `POST /plan` runs no code of the project.
 
+use crate::said::{said, Said};
 use crate::backend::{BuildBackend, Detection, Flags, Language};
 use crate::db;
 use crate::forge::{self, KovalToml};
@@ -23,15 +24,15 @@ use std::sync::{Arc, Mutex};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
     /// The project URL or git ref is not acceptable.
-    Request(String),
+    Request(Said),
     /// The build would fail because of the project or the request.
-    Project(String),
+    Project(Said),
     /// A problem of this server; the message may name host paths.
-    Server(String),
+    Server(Said),
 }
 
 impl PlanError {
-    pub fn message(&self) -> &str {
+    pub fn message(&self) -> &Said {
         match self {
             PlanError::Request(m) | PlanError::Project(m) | PlanError::Server(m) => m,
         }
@@ -151,31 +152,36 @@ pub struct Plan {
 }
 
 /// Whether the language builds for the target and the kind of this job.
-fn fits(language: &Language, job: &Job) -> Result<(), String> {
+fn fits(language: &Language, job: &Job) -> Result<(), Said> {
     let target = job.target.as_deref().unwrap_or(crate::ctarget::X86_64);
     if !language.targets.iter().any(|t| t == target) {
-        return Err(format!("the plugin of this language builds for {} only, not {target}", language.targets.join(" and ")));
+        return Err(said!("the plugin of this language builds for {targets} only, not {target}", targets = language.targets.join(" and "), target));
     }
     let pgo = match Flags::of(language) {
         Flags::CFlags => "clang",
         Flags::RustFlags => "rustc",
     };
     if job.job_type.starts_with("pgo_") && language.pgo.as_deref() != Some(pgo) {
-        return Err("the plugin of this language has no profile-guided builds that this version of KOVAL knows".to_string());
+        return Err(said!("the plugin of this language has no profile-guided builds that this version of KOVAL knows"));
     }
     Ok(())
 }
 
 /// Whether the language has the options that were given, with so many entries.
-fn takes(language: &Language, given: &[(&str, usize)]) -> Result<(), String> {
+fn takes(language: &Language, given: &[(&str, usize)]) -> Result<(), Said> {
     for (name, count) in given.iter().filter(|(_, n)| *n > 0) {
         match language.options.iter().flatten().find(|(k, _)| k.as_str() == *name) {
-            None => return Err(format!("the plugin of this language has no option {name}")),
-            Some((_, o)) if *count as u64 > o.max_items => return Err(format!("the plugin of this language takes at most {} {name}, not {count}", o.max_items)),
+            None => return Err(said!("the plugin of this language has no option {name}", name)),
+            Some((_, o)) if *count as u64 > o.max_items => return Err(said!("the plugin of this language takes at most {max_items} {name}, not {count}", max_items = o.max_items, name, count)),
             Some(_) => {}
         }
     }
     Ok(())
+}
+
+/// What is said of the root of the project, for another directory of it.
+fn of_that_directory(e: &Said) -> Said {
+    e.with(("project repository root", "that directory"), ("katalogu głównym repozytorium projektu", "tym katalogu"))
 }
 
 /// Decides how `checkout` would be built.
@@ -191,7 +197,7 @@ pub fn plan(
 
     // Where untrusted code runs. Misconfiguration fails the job; there is
     // never a fallback from the VM to a host build.
-    let sandbox_cfg = sandbox().map_err(Server)?;
+    let sandbox_cfg = sandbox().map_err(|e| Server(e.into()))?;
     let in_vm = sandbox_cfg.mode != crate::sandbox::Mode::HostUnsafeDev;
 
     // `[cache] defines = true`: cache sizes of the target as env for Rust builds
@@ -218,8 +224,8 @@ pub fn plan(
         true => crate::plugins::build::offers(ctx.conn, sandbox_cfg.plugins.as_ref(), sandbox_cfg.mem_mib).map_err(stop)?,
         false => crate::plugins::build::own_offers(),
     };
-    let of_dir = |e: String| match &source_dir {
-        Some(dir) => Project(format!("source_dir {:?}: {}", dir.path, e.replace("project repository root", "that directory"))),
+    let of_dir = |e: Said| match &source_dir {
+        Some(dir) => Project(said!("source_dir {path}: {why}", path = format!("{:?}", dir.path), why = of_that_directory(&e))),
         None => Project(e),
     };
     let asked: Vec<_> = offers.iter().map(|o| (o.id.as_str(), o.backend, &o.language)).collect();
@@ -231,14 +237,14 @@ pub fn plan(
     let mut detection = detect().map_err(of_dir)?;
     let crate::plugins::build::Offer { id: language_id, backend, language, plugin } = offers.swap_remove(at);
     if let (Some(dir), None) = (&source_dir, detection.system()) {
-        return Err(Project(format!("source_dir {:?}: only supported for C/C++ projects, not for this project", dir.path)));
+        return Err(Project(said!("source_dir {path}: only supported for C/C++ projects, not for this project", path = format!("{:?}", dir.path))));
     }
     // Sources that the build would download. Only read here; a build fetches
     // them when the cache does not have the result.
     let fetch = files.read("fetch", crate::fetched::parse).map_err(Project)?;
     if !fetch.is_empty() && (detection.system().is_none() || !in_vm) {
-        let why = if in_vm { "only for C and C++ projects (cargo's dependencies are fetched without it)" } else { "only for builds in the Firecracker sandbox" };
-        return Err(Project(files.named("fetch", format!("{}: koval.toml [[fetch]]: {why}", crate::fetched::CODE))));
+        let why = if in_vm { said!("only for C and C++ projects (cargo's dependencies are fetched without it)") } else { said!("only for builds in the Firecracker sandbox") };
+        return Err(Project(files.named("fetch", said!("{code}: koval.toml [[fetch]]: {why}", code = crate::fetched::CODE, why))));
     }
     if !job.options.binaries.is_empty() {
         detection.select_binaries(&job.options.binaries, job.package.as_deref());
@@ -248,7 +254,7 @@ pub fn plan(
     let plugin = plugin.map_err(stop)?;
     let mut vm_cfg = match plugin {
         Some(p) => sandbox_cfg.with_plugin(p),
-        None => sandbox_cfg.for_backend(backend.id()).map_err(Server)?,
+        None => sandbox_cfg.for_backend(backend.id()).map_err(|e| Server(e.into()))?,
     };
     let stored = vm_cfg.plugin.as_ref().map(|p| p.stored());
     let sha384 = vm_cfg.plugin.as_ref().map(|p| p.sha384(ctx.conn)).transpose().map_err(stop)?;
@@ -271,10 +277,7 @@ pub fn plan(
         Ok(Some(_)) if job.job_type == "pgo_instrument" => None,
         Ok(Some(p)) => {
             if !in_vm {
-                return Err(Project(format!(
-                    "{}: [time_travel] runs only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev",
-                    crate::timetravel::CODE_FAILED
-                )));
+                return Err(Project(said!("{code}: [time_travel] runs only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev", code = crate::timetravel::CODE_FAILED)));
             }
             crate::timetravel::check_runnable(job.target.as_deref()).map_err(Project)?;
             Some(p)
@@ -301,7 +304,7 @@ pub fn plan(
     // the project's own rules. TODO: move cflags/ldflags into forge.
     let mut c_flags = crate::backend::c::CFlags::default();
     let mut c_flags_rules = String::new();
-    let of_image = |e: String| {
+    let of_image = |e: Said| {
         // Messages of the project's policy start with its file or a KV code;
         // the others come from reading the build image.
         if e.starts_with(crate::plugins::build::CODE) {
@@ -326,8 +329,8 @@ pub fn plan(
             // Its image is not the authorized one: nothing is built in it.
             Err(e) if e.starts_with(crate::plugins::build::CODE) => return Err(of_image(e)),
             Err(e) => {
-                eprintln!("The compiler of the build image, for the plugin swarog: {e}");
-                crate::plugins::build::Passing::Stopped("the server cannot read which compiler its build image has, and the plugin swarog is made for one compiler".to_string())
+                eprintln!("The compiler of the build image, for the plugin swarog: {}", &*e);
+                crate::plugins::build::Passing::Stopped(said!("the server cannot read which compiler its build image has, and the plugin swarog is made for one compiler"))
             }
         };
     }
@@ -340,13 +343,13 @@ pub fn plan(
     }
     // What reads the finished files. Without a VM only the server's own scan could.
     let scans = match &swarog {
-        _ if !in_vm => Err("KOVAL_SANDBOX=host-unsafe-dev"),
+        _ if !in_vm => Err("KOVAL_SANDBOX=host-unsafe-dev".into()),
         Some(p) if p.policy.enable == crate::swarog::Enable::Off => Err(p.not_scanned().unwrap_or_default()),
         p => Ok(p.as_ref().is_some_and(|p| p.scan)),
     };
     vm_cfg.scanning = crate::plugins::build::scanning(ctx.conn, sandbox_cfg.plugins.as_ref(), sandbox_cfg.mem_mib, scans).map_err(stop)?;
     if vm_cfg.scanning.every_file && !in_vm {
-        return Err(Project(format!("{}: the policy of this server requires that every executable file is scanned, which only builds in the Firecracker sandbox are", crate::plugins::build::CODE)));
+        return Err(Project(said!("{code}: the policy of this server requires that every executable file is scanned, which only builds in the Firecracker sandbox are", code = crate::plugins::build::CODE)));
     }
     // SWARog Ext link rules (`[swarog_ext] link`): never on by default.
     let ext_link = files.read("swarog_ext", |raw| ext_link_plan(raw, backend, job.target.as_deref(), in_vm)).map_err(Project)?;
@@ -410,7 +413,7 @@ pub fn plan(
     } else if job.job_type == "pgo_optimize" {
         let pgo_source_id = match &job.pgo_source_job_id {
             Some(id) => id,
-            None => return Err(Project("PGO optimize job missing source instrumentation job ID".to_string())),
+            None => return Err(Project(said!("PGO optimize job missing source instrumentation job ID"))),
         };
 
         let profile = {
@@ -420,22 +423,22 @@ pub fn plan(
 
         let profile = match profile {
             Ok(Some(p)) => p,
-            Ok(None) => return Err(Project(format!("No PGO profile record found for source job ID: {}", pgo_source_id))),
-            Err(e) => return Err(Server(format!("Database error querying PGO profile: {}", e))),
+            Ok(None) => return Err(Project(said!("No PGO profile record found for source job ID: {pgo_source_id}", pgo_source_id))),
+            Err(e) => return Err(Server(said!("Database error querying PGO profile: {why}", why = e))),
         };
 
         let merged_path_str = match &profile.merged_path {
             Some(path) => path,
-            None => return Err(Project(format!("PGO source job {} profile data has not been merged", pgo_source_id))),
+            None => return Err(Project(said!("PGO source job {pgo_source_id} profile data has not been merged", pgo_source_id))),
         };
 
         let merged_path = PathBuf::from(merged_path_str);
         pgo_merged = Some(merged_path.clone());
         if !merged_path.exists() {
-            return Err(Server(format!("Merged profile data at {} does not exist", merged_path.display())));
+            return Err(Server(said!("Merged profile data at {merged_path} does not exist", merged_path = merged_path.display())));
         }
 
-        pgo_profile_sha256 = Some(sha256_file(&merged_path).map_err(|e| Server(format!("Failed to hash merged PGO profile: {}", e)))?);
+        pgo_profile_sha256 = Some(sha256_file(&merged_path).map_err(|e| Server(said!("Failed to hash merged PGO profile: {why}", why = e)))?);
 
         if clang_pgo {
             c_flags.append(&crate::backend::c::pgo_optimize_flags(&merged_path));
@@ -453,14 +456,14 @@ pub fn plan(
     // In the VM the toolchain is part of the guest image: identify it by the
     // image digests, never by running rustc inside the untrusted checkout.
     let tool_versions = if in_vm {
-        Some(crate::sandbox::image_identity(&vm_cfg).map_err(Server)?)
+        Some(crate::sandbox::image_identity(&vm_cfg).map_err(|e| Server(e.into()))?)
     } else if ctx.run_project_toolchain || !selects_toolchain(build_dir) {
         Some(backend.tool_versions(build_dir))
     } else {
         None
     };
     let swarog_cache = swarog.as_ref().map(|p| p.cache_string()).unwrap_or_default() + &vm_cfg.scanning.cache_string();
-    let builder = crate::buildid::identity(&vm_cfg, in_vm, language.fetch != "cargo").map_err(Server)?;
+    let builder = crate::buildid::identity(&vm_cfg, in_vm, language.fetch != "cargo").map_err(|e| Server(e.into()))?;
     let cache_key = tool_versions.as_ref().map(|tool_versions| {
         let input = crate::cache::CacheKeyInput {
             backend: &language_id,
@@ -533,4 +536,24 @@ fn selects_toolchain(build_dir: &Path) -> bool {
     ["rust-toolchain", "rust-toolchain.toml", ".cargo/config", ".cargo/config.toml", ".cargo"]
         .iter()
         .any(|f| std::fs::symlink_metadata(build_dir.join(f)).is_ok_and(|m| !m.is_dir()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Polish of these sentences holds the words that are replaced.
+    #[test]
+    fn what_is_said_of_the_root_is_said_of_a_directory_in_both_languages() {
+        let empty = std::env::temp_dir().join(format!("koval_nothing_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&empty).unwrap();
+        let offers = crate::plugins::build::own_offers();
+        let asked: Vec<_> = offers.iter().map(|o| (o.id.as_str(), o.backend, &o.language)).collect();
+        let nothing = crate::backend::select_from(&asked, &empty, None, None).err().unwrap();
+        std::fs::remove_dir_all(&empty).unwrap();
+        for e in [nothing, said!("{file} not found in project repository root", file = "x"), said!("Cargo.toml not found in project repository root")] {
+            let line = of_that_directory(&e).line().unwrap();
+            assert!(line.en.contains("that directory") && line.pl.contains("w tym katalogu") && !line.pl.contains("repozytorium"), "{line:?}");
+        }
+    }
 }

@@ -264,8 +264,14 @@ pub fn tokens(list: &[TokenRecord]) -> Patch {
     }
 }
 
+/// Why the build failed, in one line. "cancelled on request" only repeats the status.
+pub fn error(s: &JobStatusView, l: Lang) -> String {
+    let said = s.reason(true).filter(|_| s.status.status != "cancelled").map(|t| t.show(l)).unwrap_or_default();
+    clean(said.lines().find(|l| !l.trim().is_empty()).unwrap_or(""), 150)
+}
+
 /// The facts above the log of one build.
-pub fn build(job: &JobSummary, s: &JobStatusView, now: i64) -> Patch {
+pub fn build(job: &JobSummary, s: &JobStatusView, now: i64, l: Lang) -> Patch {
     let st = &s.status;
     let took = |end: i64| st.started_at.as_deref().and_then(unix).map(|b| span(end - b));
     let info = match st.status.as_str() {
@@ -284,15 +290,13 @@ pub fn build(job: &JobSummary, s: &JobStatusView, now: i64) -> Patch {
             }
         }
     };
-    // "cancelled on request" only repeats the status
-    let error = st.error_msg.as_deref().filter(|_| st.status != "cancelled").and_then(|e| e.lines().find(|l| !l.trim().is_empty())).unwrap_or("");
     patch! {
         "d_title" => format!("build {}", clean(&job.id, 8).trim_end_matches('~')),
         "d_st" => clean(&st.status, 10),
         "d_proj" => clean(&short_project(&job.project), 34),
         "d_ref" => clean(short_ref(&job.git_ref), 24),
         "d_info" => info,
-        "d_error" => clean(error, 150),
+        "d_error" => error(s, l),
         "d_recipe" => s.recipe.as_ref().map(|r| format!("built with a recipe, sha384 {}", clean(&r.sha384, 17))).unwrap_or_default(),
         "error" => "",
     }
@@ -403,8 +407,8 @@ mod tests {
             v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             serde_json::from_value::<JobStatusView>(v).unwrap()
         };
-        assert_eq!(build(&job(1, "queued"), &status(json!({})), 0)["d_recipe"], "");
-        let p = build(&job(1, "queued"), &status(json!({"recipe": {"sha384": "ab".repeat(48)}})), 0);
+        assert_eq!(build(&job(1, "queued"), &status(json!({})), 0, Lang::ENGLISH)["d_recipe"], "");
+        let p = build(&job(1, "queued"), &status(json!({"recipe": {"sha384": "ab".repeat(48)}})), 0, Lang::ENGLISH);
         assert_eq!(p["d_recipe"], "built with a recipe, sha384 abababababababab~");
     }
 

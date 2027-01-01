@@ -10,6 +10,7 @@
 //! - [`known`]: what the data once said about parts here and say no more;
 //! - [`selfwatch`]: what this server itself runs.
 
+use crate::said::{said, Said};
 use crate::advisories::check::{self, Basis, DbState, Finding, Policy, Repairs, Report, Rules, Settings, Unsure, Verdict};
 use crate::advisories::components::{Component, Inventory, Source};
 use crate::advisories::database::{clean, read_bounded, Database, Folder, DbError, Limits, Severity, MANIFEST};
@@ -180,18 +181,18 @@ fn judged(settings: &Settings, data: Result<&Database, &DbError>, inventory: &In
 /// `[guard]` of `koval.toml` or of a recipe. A file can only make the policy
 /// stricter, and it cannot accept anything: the project is the one that is
 /// judged, and a recipe may be a stranger's.
-pub fn file_policy(raw: &str) -> Result<Option<Policy>, String> {
-    let doc: toml::Table = toml::from_str(raw).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
+pub fn file_policy(raw: &str) -> Result<Option<Policy>, Said> {
+    let doc: toml::Table = toml::from_str(raw).map_err(|e| said!("Failed to parse koval.toml: {why}", why = e.message()))?;
     let Some(guard) = doc.get("guard") else { return Ok(None) };
     let table = guard.as_table().ok_or("koval.toml: [guard] must be a table")?;
     if let Some(key) = table.keys().find(|k| *k != "policy") {
         let key = clean(key, 40);
         let hint = if key == "allow" { "; an exception is given by the person who builds, never by a file: koval guard allow" } else { "" };
-        return Err(format!("koval.toml: [guard] has no key {key:?}, only policy{hint}"));
+        return Err(said!("koval.toml: [guard] has no key {key}, only policy{hint}", key = format!("{:?}", key), hint));
     }
     let Some(value) = table.get("policy") else { return Ok(None) };
     let word = value.as_str().ok_or("koval.toml: [guard] policy must be \"off\", \"warn\" or \"deny\"")?;
-    Policy::parse(word).map(Some).map_err(|e| format!("koval.toml: {e}"))
+    Policy::parse(word).map(Some).map_err(|e| said!("koval.toml: {e}", e))
 }
 
 /// What a job is judged by, besides the job itself.
@@ -208,7 +209,7 @@ pub struct Parts<'a> {
 fn inventory(job: &Job, parts: &Parts) -> Inventory {
     let mut inv = Inventory::default();
     if parts.backend.language().fetch == "cargo" {
-        inv.add_cargo_lock(crate::worker::read_project_file(&parts.root.join("Cargo.lock")), parts.root);
+        inv.add_cargo_lock(crate::worker::read_project_file(&parts.root.join("Cargo.lock")).map_err(String::from), parts.root);
     } else {
         inv.add_copied_sources();
     }
@@ -225,7 +226,7 @@ fn inventory(job: &Job, parts: &Parts) -> Inventory {
     inv
 }
 
-fn judge(guard: &Guard, job: &Job, parts: &Parts, allowed: &[Exception]) -> Result<(Whole, Vec<Component>), String> {
+fn judge(guard: &Guard, job: &Job, parts: &Parts, allowed: &[Exception]) -> Result<(Whole, Vec<Component>), Said> {
     let raw = crate::worker::read_project_file(&parts.root.join("koval.toml"))?.unwrap_or_default();
     let asked = job.options.guard.as_ref().and_then(|g| g.policy.as_deref()).map(Policy::parse).transpose()?;
     let recipe = file_policy(job.options.recipe.as_deref().unwrap_or_default()).map_err(crate::recipe::of_recipe)?;
@@ -237,10 +238,10 @@ fn judge(guard: &Guard, job: &Job, parts: &Parts, allowed: &[Exception]) -> Resu
 /// The verdict on a job of the worker, stored with the list of its parts. It
 /// is made for every job, also for one that the cache answers: yesterday's
 /// verdict is not today's. `Err`: the job ends with this message.
-pub fn judge_job(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Result<serde_json::Value, String> {
+pub fn judge_job(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Result<serde_json::Value, Said> {
     let guard = of(conn);
     let program = store::program_of(job);
-    let internal = |e: rusqlite::Error| format!("internal error: the Guard verdict cannot be stored: {e}");
+    let internal = |e: rusqlite::Error| said!("internal error: the Guard verdict cannot be stored: {e}", e);
     let allowed = {
         let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
         exceptions::for_program(&conn, job.token_id, &program).map_err(internal)?
@@ -260,11 +261,11 @@ pub fn judge_job(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Res
 }
 
 /// The same for `POST /plan`: nothing is stored, and a refusal is an answer.
-pub fn judge_plan(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Result<GuardReport, String> {
+pub fn judge_plan(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Result<GuardReport, Said> {
     let guard = of(conn);
     let mut allowed = {
         let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
-        exceptions::for_program(&conn, job.token_id, &store::program_of(job)).map_err(|e| format!("internal error: {e}"))?
+        exceptions::for_program(&conn, job.token_id, &store::program_of(job)).map_err(|e| said!("internal error: {e}", e))?
     };
     for a in job.options.guard.iter().flat_map(|g| &g.allow) {
         allowed.push(exceptions::checked(a, false)?);
@@ -280,37 +281,37 @@ struct Refused<'a> {
 
 impl Refused<'_> {
     /// What a person can do. A version is named only when it ends all of it.
-    fn way_out(&self) -> String {
+    fn way_out(&self) -> Said {
         if self.findings.iter().any(|f| f.kind == "malicious") {
-            return "listed as MALICIOUS: remove it; it cannot be allowed, and a machine that ran it should be examined".to_string();
+            return said!("listed as MALICIOUS: remove it; it cannot be allowed, and a machine that ran it should be examined");
         }
         if let Some(to) = self.findings[0].update_to.as_deref().filter(|to| self.findings.iter().all(|f| f.update_to.as_deref() == Some(to))) {
-            return format!("update it to {to} or newer");
+            return said!("update it to {to} or newer", to);
         }
-        let ends: Vec<String> = self.findings.iter().filter_map(|f| Some(format!("{} in {}", f.id, f.fixed.first()?))).take(3).collect();
+        let ends: Vec<Said> = self.findings.iter().filter_map(|f| Some(said!("{file} in {fixed}", file = f.id, fixed = f.fixed.first()?))).take(3).collect();
         match ends.is_empty() {
-            true => "no fixed version yet".to_string(),
-            false => format!("no version is known that repairs all of it; repaired alone: {}", ends.join(", ")),
+            true => said!("no fixed version yet"),
+            false => said!("no version is known that repairs all of it; repaired alone: {ends}", ends = Said::join(&ends, ", ")),
         }
     }
 }
 
 /// The `error_msg` of a job that Guard refuses.
-fn refusal(r: &GuardReport) -> Option<String> {
+fn refusal(r: &GuardReport) -> Option<Said> {
     let code = r.code.as_deref().filter(|_| r.refused)?;
     if code == check::CODE_UNCHECKED {
-        let why: Vec<String> = r
+        let why: Vec<Said> = r
             .reasons
             .iter()
             .map(|reason| match reason.as_str() {
-                "database_missing" => "there are no advisories for it on this server".to_string(),
-                "database_damaged" => "the advisories on this server cannot be (completely) read".to_string(),
-                "database_stale" => format!("the advisories are of {} (at most {} days old, from a source that still changes)", r.database.fetched_at.as_deref().unwrap_or("?"), r.database.max_age_days),
-                "component_list_unreadable" => r.problems.join("; "),
-                other => other.to_string(),
+                "database_missing" => said!("there are no advisories for it on this server"),
+                "database_damaged" => said!("the advisories on this server cannot be (completely) read"),
+                "database_stale" => said!("the advisories are of {fetched_at} (at most {max_age_days} days old, from a source that still changes)", fetched_at = r.database.fetched_at.as_deref().unwrap_or("?"), max_age_days = r.database.max_age_days),
+                "component_list_unreadable" => r.problems.join("; ").into(),
+                other => other.into(),
             })
             .collect();
-        return Some(format!("{code}: KOVAL Guard could not check the program and the policy is {}: {}", r.policy, why.join("; ")));
+        return Some(said!("{code}: KOVAL Guard could not check the program and the policy is {policy}: {why}", code, policy = r.policy, why = Said::join(&why, "; ")));
     }
     let refusing: Vec<&GuardFinding> = r.findings.iter().filter(|f| f.refuses).collect();
     let mut parts: BTreeMap<(&str, &str), Refused> = BTreeMap::new();
@@ -321,12 +322,12 @@ fn refusal(r: &GuardReport) -> Option<String> {
     let one = |(&(name, version), p): (&(&str, &str), &Refused)| {
         let ids: Vec<&str> = p.findings.iter().map(|f| f.id.as_str()).collect();
         let what = p.way_out();
-        let more = if ids.len() > 5 { format!(" and {} more", ids.len() - 5) } else { String::new() };
-        format!("{name} {version} ({}{more}): {what}", ids[..ids.len().min(5)].join(", "))
+        let more = if ids.len() > 5 { said!(" and {count} more", count = ids.len() - 5) } else { Said::default() };
+        said!("{name} {version} ({ids}{more}): {what}", name, version, ids = ids[..ids.len().min(5)].join(", "), more, what)
     };
-    let more = if parts.len() > 5 { format!("; and {} more", parts.len() - 5) } else { String::new() };
-    let list: Vec<String> = parts.iter().take(5).map(one).collect();
-    Some(format!("{code}: refused by KOVAL Guard (policy {}): {}{more}", r.policy, list.join("; ")))
+    let more = if parts.len() > 5 { said!("; and {count} more", count = parts.len() - 5) } else { Said::default() };
+    let list: Vec<Said> = parts.iter().take(5).map(one).collect();
+    Some(said!("{code}: refused by KOVAL Guard (policy {policy}): {list}{more}", code, policy = r.policy, list = Said::join(&list, "; "), more))
 }
 
 /// A problem of the updater for everybody who may read builds. What is about the

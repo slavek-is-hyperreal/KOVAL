@@ -18,6 +18,7 @@
 use super::build::{Image, CODE};
 use crate::isaguard::{judge, proven, Failure, Judged, PROOFS};
 use crate::sandbox::{run_scan, Config, VmScan, GUEST_FILES, GUEST_OUT};
+use crate::said::{said, Said};
 use crate::swarog::ScanResult;
 use koval_plugin_format::manifest::PROTOCOL;
 use schema::scan::{clean, AskedFile, Counts, FileType, Findings, Proof, Scan, Seen, FINDINGS_FILE, LIST_MAX, MAX_FINDINGS};
@@ -56,7 +57,7 @@ impl From<&Image> for ScannedBy {
 pub struct Read {
     pub scans: Vec<ScanResult>,
     /// Static libraries that cannot be scanned (file, reason).
-    pub unread: Vec<(String, String)>,
+    pub unread: Vec<(String, Said)>,
     pub judged: Judged,
     /// Libraries that a scanner read and that hold no code.
     pub no_code: Vec<String>,
@@ -81,14 +82,14 @@ pub fn to_scan(dir: &Path) -> Result<Vec<(String, FileType)>, String> {
 
 /// Lets the scanner read the files of `dir` in the machine `vm_id`.
 pub fn read(cfg: &Config, scanner: &Image, vm_id: &str, dir: &Path, flags: &[String]) -> Result<Read, Failure> {
-    let found = to_scan(dir).map_err(|message| Failure { message, broken: false })?;
+    let found = to_scan(dir).map_err(|message| Failure { message: message.into(), broken: false })?;
     if found.is_empty() {
         // Nobody needs a machine to look at nothing; the worker says that
         // nothing was checked.
         return Ok(Read::default());
     }
-    let who = format!("the scanner {} {}", scanner.id, scanner.version);
-    let broken = |why: String| Failure { message: format!("{CODE}: {who} did not check the finished programs, so this build fails: {why}"), broken: true };
+    let who = said!("the scanner {id} {version}", id = scanner.id, version = scanner.version);
+    let broken = |why: Said| Failure { message: said!("{code}: {who} did not check the finished programs, so this build fails: {why}", code = CODE, who, why), broken: true };
     let asked: Vec<AskedFile> =
         found.iter().enumerate().map(|(n, (name, kind))| AskedFile { path: format!("{GUEST_FILES}/{n}"), name: name.clone(), kind: *kind }).collect();
     let request = Scan {
@@ -106,24 +107,24 @@ pub fn read(cfg: &Config, scanner: &Image, vm_id: &str, dir: &Path, flags: &[Str
         timeout_secs: scanner.timeout_secs.unwrap_or(TIMEOUT_SECS).min(TIMEOUT_SECS),
     };
     let work = cfg.jobs_dir.join(vm_id).with_extension("work");
-    let answer = run_scan(cfg, scanner, &scan).and_then(|res| {
+    let answer = run_scan(cfg, scanner, &scan).map_err(Said::from).and_then(|res| {
         crate::worker::plugin_verdict(&who, scanner.entry.as_deref().unwrap_or_default(), &res).map_err(|(why, _)| {
             let log = clean_end(&res.guest_log);
-            if log.is_empty() { why } else { format!("{why}; the end of its log: {log}") }
+            if log.is_empty() { why } else { said!("{why}; the end of its log: {log}", why, log) }
         })?;
-        findings(&res.out_dir.join(FINDINGS_FILE))
+        findings(&res.out_dir.join(FINDINGS_FILE)).map_err(Said::from)
     });
     std::fs::remove_dir_all(&work).ok();
-    let checked = answer.and_then(|f| check(&request.files, f)).map_err(broken)?;
+    let checked = answer.and_then(|f| check(&request.files, f).map_err(Said::from)).map_err(broken)?;
     // As for the server's own scan: only a library may be left out.
     if let Some((_, message)) = checked.unreadable.iter().find(|(name, _)| !name.ends_with(".a")) {
-        return Err(Failure { message: message.clone(), broken: false });
+        return Err(Failure { message: crate::tool_words::said(message), broken: false });
     }
     let judged = judge(&checked.scans, dir, flags, &|path, _, _| {
         let name = path.strip_prefix(dir).ok().and_then(Path::to_str).unwrap_or_default();
         checked.proofs.get(name).cloned().unwrap_or_else(|| Err("the scanner gave no proof".to_string()))
     });
-    Ok(Read { scans: checked.scans, unread: checked.unreadable, judged, no_code: checked.no_code, by: Some(scanner.into()) })
+    Ok(Read { scans: checked.scans, unread: checked.unreadable.into_iter().map(|(f, why)| (f, crate::tool_words::said(&why))).collect(), judged, no_code: checked.no_code, by: Some(scanner.into()) })
 }
 
 /// The last lines of a log, as one line.

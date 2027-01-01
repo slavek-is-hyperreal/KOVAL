@@ -43,7 +43,7 @@ use std::sync::Mutex;
 /// The longest reason of a block, in characters.
 pub const MAX_REASON: usize = 200;
 /// What a stopped job says. The code is the one of a cancelled job.
-pub const BLOCKED: &str = "KV-C0001: cancelled: an administrator blocked a plugin that this build uses";
+pub const BLOCKED: &str = koval_lang::known!("KV-C0001: cancelled: an administrator blocked a plugin that this build uses");
 
 /// An act on one object, with a right form. Nothing of it is known to exist.
 #[derive(Debug, Clone, PartialEq, Eq)]

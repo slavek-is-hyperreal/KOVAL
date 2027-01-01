@@ -22,6 +22,7 @@
 //! (`scan_elf`), never from anything the guest reports. The per-module
 //! reports the pass writes in the guest are recorded as guest claims.
 
+use crate::said::{said, Said};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -140,20 +141,17 @@ impl Exception {
 pub const EXCEPTION_MAX_DAYS: i64 = 366;
 const EXCEPTION_MAX_COUNT: usize = 32;
 
-fn exc_err(msg: String) -> String {
-    format!("{}: koval.toml [[swarog.exception]]: {}", CODE_EXCEPTION, msg)
+fn exc_err(msg: Said) -> Said {
+    said!("{code}: koval.toml [[swarog.exception]]: {msg}", code = CODE_EXCEPTION, msg)
 }
 
 /// Refuses an expired date (`until` before `today`). Called by the worker on
 /// every job, so an exception stops working on the day after its date.
-pub fn check_exceptions_current(policy: &Policy, today: crate::clock::Date) -> Result<(), String> {
+pub fn check_exceptions_current(policy: &Policy, today: crate::clock::Date) -> Result<(), Said> {
     for e in &policy.exceptions {
         if let Some(d) = e.until_date() {
             if d < today {
-                return Err(exc_err(format!(
-                    "the exception for {:?} expired on {} (reason: {}); fix the cause and remove it, or renew it with a new until",
-                    e.file, d, e.reason
-                )));
+                return Err(exc_err(said!("the exception for {file} expired on {d} (reason: {reason}); fix the cause and remove it, or renew it with a new until", file = format!("{:?}", e.file), d, reason = e.reason)));
             }
         }
     }
@@ -219,7 +217,7 @@ struct RawFile {
 
 /// Parses `[swarog]` (a second parse of `koval.toml`, like `[c]`). Defaults:
 /// `enable = "auto"`, `on_violation = "error"`.
-pub fn parse_policy(raw_toml: &str) -> Result<Policy, String> {
+pub fn parse_policy(raw_toml: &str) -> Result<Policy, Said> {
     parse_policy_or(raw_toml, Enable::Auto)
 }
 
@@ -245,8 +243,8 @@ pub fn default_enable(c: bool) -> Enable {
 }
 
 /// `parse_policy` with the mode used when there is no `[swarog]` table at all.
-pub fn parse_policy_or(raw_toml: &str, without_table: Enable) -> Result<Policy, String> {
-    let f: RawFile = toml::from_str(raw_toml).map_err(|e| format!("koval.toml [swarog]: {}", e.message()))?;
+pub fn parse_policy_or(raw_toml: &str, without_table: Enable) -> Result<Policy, Said> {
+    let f: RawFile = toml::from_str(raw_toml).map_err(|e| said!("koval.toml [swarog]: {why}", why = e.message()))?;
     let no_table = f.swarog.is_none();
     let t = f.swarog.unwrap_or_default();
     let enable = match t.enable {
@@ -256,33 +254,33 @@ pub fn parse_policy_or(raw_toml: &str, without_table: Enable) -> Result<Policy, 
         Some(RawEnable::Bool(false)) => Enable::Off,
         Some(RawEnable::Str(s)) if s == "auto" => Enable::Auto,
         Some(RawEnable::Str(s)) if s == "scan" => Enable::Scan,
-        Some(RawEnable::Str(s)) => return Err(format!("koval.toml [swarog] enable: expected true, false, \"auto\" or \"scan\", not {:?}", s)),
+        Some(RawEnable::Str(s)) => return Err(said!("koval.toml [swarog] enable: expected true, false, \"auto\" or \"scan\", not {text}", text = format!("{:?}", s))),
     };
     let mut allow = t.allow.unwrap_or_default();
     for a in &allow {
         if !OPT_INS.contains(&a.as_str()) {
-            return Err(format!("koval.toml [swarog] allow: unknown opt-in {:?} (known: {})", a, OPT_INS.join(", ")));
+            return Err(said!("koval.toml [swarog] allow: unknown opt-in {a} (known: {opt_ins})", a = format!("{:?}", a), opt_ins = OPT_INS.join(", ")));
         }
     }
     allow.sort();
     allow.dedup();
     if enable == Enable::Scan && (!allow.is_empty() || t.on_violation.is_some() || t.x87.is_some()) {
-        return Err("koval.toml [swarog]: enable = \"scan\" only warns; allow, on_violation and x87 need \"auto\" or true".to_string());
+        return Err(said!("koval.toml [swarog]: enable = \"scan\" only warns; allow, on_violation and x87 need \"auto\" or true"));
     }
     let on_violation = match t.on_violation.as_deref() {
         None if enable == Enable::Scan => OnViolation::Warn,
         None | Some("error") => OnViolation::Error,
         Some("warn") => OnViolation::Warn,
-        Some(o) => return Err(format!("koval.toml [swarog] on_violation: expected \"error\" or \"warn\", not {:?}", o)),
+        Some(o) => return Err(said!("koval.toml [swarog] on_violation: expected \"error\" or \"warn\", not {other}", other = format!("{:?}", o))),
     };
     let x87 = match t.x87.as_deref() {
         None | Some("fast") => X87::Fast,
         Some("exact") => X87::Exact,
-        Some(o) => return Err(format!("koval.toml [swarog] x87: expected \"fast\" or \"exact\", not {:?}", o)),
+        Some(o) => return Err(said!("koval.toml [swarog] x87: expected \"fast\" or \"exact\", not {other}", other = format!("{:?}", o))),
     };
     let raw_ex = t.exception.unwrap_or_default();
     if enable == Enable::Off && (!allow.is_empty() || t.on_violation.is_some() || t.x87.is_some() || !raw_ex.is_empty()) {
-        return Err("koval.toml [swarog]: allow, on_violation, x87 and exception need SWARog enabled (enable = false)".to_string());
+        return Err(said!("koval.toml [swarog]: allow, on_violation, x87 and exception need SWARog enabled (enable = false)"));
     }
     let exceptions = parse_exceptions(raw_ex, crate::clock::today())?;
     Ok(Policy { enable, allow, on_violation, x87, exceptions })
@@ -290,7 +288,7 @@ pub fn parse_policy_or(raw_toml: &str, without_table: Enable) -> Result<Policy, 
 
 /// The `swarog` keys of a build request (validated by `options::validate`)
 /// over the project's policy. `enable` only ever adds checking.
-pub fn apply_request(policy: &mut Policy, request: &schema::SwarogRequest) -> Result<(), String> {
+pub fn apply_request(policy: &mut Policy, request: &schema::SwarogRequest) -> Result<(), Said> {
     let enable = match &request.enable {
         None => None,
         Some(schema::SwarogEnable::Bool(true)) => Some(Enable::On),
@@ -307,7 +305,7 @@ pub fn apply_request(policy: &mut Policy, request: &schema::SwarogRequest) -> Re
     }
     if let Some(allow) = &request.allow {
         if !allow.is_empty() && matches!(policy.enable, Enable::Off | Enable::Scan) {
-            return Err("swarog.allow of the request needs SWARog: add swarog.enable = \"auto\" or true".to_string());
+            return Err(said!("swarog.allow of the request needs SWARog: add swarog.enable = \"auto\" or true"));
         }
         let mut allow = allow.clone();
         allow.sort();
@@ -317,58 +315,58 @@ pub fn apply_request(policy: &mut Policy, request: &schema::SwarogRequest) -> Re
     Ok(())
 }
 
-fn parse_exceptions(raw: Vec<RawException>, today: crate::clock::Date) -> Result<Vec<Exception>, String> {
+fn parse_exceptions(raw: Vec<RawException>, today: crate::clock::Date) -> Result<Vec<Exception>, Said> {
     if raw.len() > EXCEPTION_MAX_COUNT {
-        return Err(exc_err(format!("at most {} entries", EXCEPTION_MAX_COUNT)));
+        return Err(exc_err(said!("at most {exception_max_count} entries", exception_max_count = EXCEPTION_MAX_COUNT)));
     }
     let mut out = Vec::new();
     for (n, r) in raw.into_iter().enumerate() {
-        let at = |m: &str| exc_err(format!("entry {}: {}", n + 1, m));
-        let file = r.file.ok_or_else(|| at("file is required (a file name or glob such as \"libmtmd.so*\")"))?;
+        let at = |m: Said| exc_err(said!("entry {count}: {what}", count = n + 1, what = m));
+        let file = r.file.ok_or_else(|| at(said!("file is required (a file name or glob such as \"libmtmd.so*\")")))?;
         if file.is_empty()
             || file.len() > 128
             || !file.chars().all(|c| c.is_ascii_alphanumeric() || "._+-*?".contains(c))
             || file.chars().all(|c| c == '*' || c == '?')
         {
-            return Err(at("file must be a file name or glob of letters, digits and . _ + - * ? (not just wildcards, no '/')"));
+            return Err(at(said!("file must be a file name or glob of letters, digits and . _ + - * ? (not just wildcards, no '/')")));
         }
-        let mut features = r.features.ok_or_else(|| at("features is required (the ISA features allowed in these files)"))?;
+        let mut features = r.features.ok_or_else(|| at(said!("features is required (the ISA features allowed in these files)")))?;
         if features.is_empty() || features.len() > 16 {
-            return Err(at("features must name 1 to 16 features"));
+            return Err(at(said!("features must name 1 to 16 features")));
         }
         for f in features.iter_mut() {
             *f = f.to_ascii_lowercase();
             if f.is_empty() || f.len() > 32 || !f.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
-                return Err(at(&format!("invalid feature name {:?}", f)));
+                return Err(at(said!("invalid feature name {file}", file = format!("{:?}", f))));
             }
         }
         features.sort();
         features.dedup();
-        let reason = r.reason.map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).ok_or_else(|| at("reason is required (why the code is safe, e.g. \"lzcnt behind a CPUID check\")"))?;
+        let reason = r.reason.map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).ok_or_else(|| at(said!("reason is required (why the code is safe, e.g. \"lzcnt behind a CPUID check\")")))?;
         if reason.len() > 500 || reason.chars().any(|c| c.is_control()) {
-            return Err(at("reason is longer than 500 characters or has control characters"));
+            return Err(at(said!("reason is longer than 500 characters or has control characters")));
         }
         let until = r
             .until
             .map(|x| x.trim().to_string())
             .filter(|x| !x.is_empty())
-            .ok_or_else(|| at("until is required (a date YYYY-MM-DD, or a roadmap item such as \"swarog doctor guard detection - roadmap Binary insight item 1\")"))?;
+            .ok_or_else(|| at(said!("until is required (a date YYYY-MM-DD, or a roadmap item such as \"swarog doctor guard detection - roadmap Binary insight item 1\")")))?;
         if until.len() > 300 || until.chars().any(|c| c.is_control()) {
-            return Err(at("until is longer than 300 characters or has control characters"));
+            return Err(at(said!("until is longer than 300 characters or has control characters")));
         }
         match crate::clock::parse_date(&until) {
             Some(d) => {
                 if crate::clock::days_between(today, d) > EXCEPTION_MAX_DAYS {
-                    return Err(at(&format!("until {} is more than {} days ahead; use a nearer date or a roadmap item", until, EXCEPTION_MAX_DAYS)));
+                    return Err(at(said!("until {until} is more than {exception_max_days} days ahead; use a nearer date or a roadmap item", until, exception_max_days = EXCEPTION_MAX_DAYS)));
                 }
             }
             None => {
                 let looks_like_date = until.len() >= 8 && until.chars().take(4).all(|c| c.is_ascii_digit()) && until.as_bytes().get(4) == Some(&b'-');
                 if looks_like_date && !until.to_ascii_lowercase().contains("roadmap") {
-                    return Err(at(&format!("until {:?} is not a valid date (YYYY-MM-DD)", until)));
+                    return Err(at(said!("until {until} is not a valid date (YYYY-MM-DD)", until = format!("{:?}", until))));
                 }
                 if !until.to_ascii_lowercase().contains("roadmap") {
-                    return Err(at("until must be a date (YYYY-MM-DD) or name a roadmap item (the text must contain \"roadmap\")"));
+                    return Err(at(said!("until must be a date (YYYY-MM-DD) or name a roadmap item (the text must contain \"roadmap\")")));
                 }
             }
         }
@@ -542,7 +540,7 @@ const MAX_IMAGE_MANIFEST: u64 = 1 << 20;
 
 /// Reads SWARog's manifest out of the root image. `Ok(None)` when the image has
 /// no SWARog, or its compilers load no passes.
-pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Result<Option<PluginIdentity>, String> {
+pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Result<Option<PluginIdentity>, Said> {
     let image = image.into();
     if !image.passes {
         return Ok(None);
@@ -552,9 +550,9 @@ pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Resul
         return Ok(id);
     }
     let Some(text) = image_file(image, IMAGE_MANIFEST)? else { return Ok(None) };
-    let id: PluginIdentity = serde_json::from_slice(&text).map_err(|e| format!("build image {}: bad {}: {}", image.path.display(), IMAGE_MANIFEST, e))?;
+    let id: PluginIdentity = serde_json::from_slice(&text).map_err(|e| said!("build image {path}: bad {image_manifest}: {why}", path = image.path.display(), image_manifest = IMAGE_MANIFEST, why = e))?;
     if image.of_plugin.is_some() {
-        id.check().map_err(|what| format!("the image of a plugin: its {IMAGE_MANIFEST} has no plain {what}"))?;
+        id.check().map_err(|what| said!("the image of a plugin: its {image_manifest} has no plain {what}", image_manifest = IMAGE_MANIFEST, what))?;
     }
     Ok(Some(id))
 }
@@ -590,7 +588,7 @@ impl std::fmt::Display for Compiler {
 
 /// The compiler of a root image, as its records in `/etc/koval` say: `llvm` is
 /// the number of the language's hook. `None`: they do not.
-pub fn image_compiler(image: crate::sandbox::Image, llvm: &str) -> Result<Option<Compiler>, String> {
+pub fn image_compiler(image: crate::sandbox::Image, llvm: &str) -> Result<Option<Compiler>, Said> {
     #[derive(Deserialize)]
     struct Toolchain {
         rustc: String,
@@ -598,7 +596,7 @@ pub fn image_compiler(image: crate::sandbox::Image, llvm: &str) -> Result<Option
     }
     #[cfg(test)]
     if let Some(c) = test_images::compiler(image.path) {
-        return c.map(Some);
+        return c.map(Some).map_err(Said::from);
     }
     if let Some(text) = image_file(image, "etc/koval/plugin.json")? {
         if let Ok(t) = serde_json::from_slice::<Toolchain>(&text) {
@@ -622,7 +620,7 @@ fn llvm_package(list: &str, llvm: &str) -> Option<String> {
 /// plugin is read in a sandbox, after it was compared with the plugin's
 /// manifest. Cached per (path, size, mtime), and that of a plugin per digest: the
 /// first look hashes the whole image.
-fn image_file(image: crate::sandbox::Image, name: &str) -> Result<Option<Vec<u8>>, String> {
+fn image_file(image: crate::sandbox::Image, name: &str) -> Result<Option<Vec<u8>>, Said> {
     use std::sync::{Mutex, OnceLock};
     let crate::sandbox::Image { path: rootfs, of_plugin, .. } = image;
     type Key = (std::path::PathBuf, u64, std::time::SystemTime);
@@ -631,7 +629,7 @@ fn image_file(image: crate::sandbox::Image, name: &str) -> Result<Option<Vec<u8>
     let (ks, key): (String, Key) = match of_plugin {
         Some(sha384) => (format!("sha384:{sha384}"), (Default::default(), 0, std::time::UNIX_EPOCH)),
         None => {
-            let m = std::fs::metadata(rootfs).map_err(|e| format!("{}: {}", rootfs.display(), e))?;
+            let m = std::fs::metadata(rootfs).map_err(|e| said!("{rootfs}: {why}", rootfs = rootfs.display(), why = e))?;
             (rootfs.to_string_lossy().to_string(), (rootfs.to_path_buf(), m.len(), m.modified().map_err(|e| e.to_string())?))
         }
     };
@@ -648,11 +646,11 @@ fn image_file(image: crate::sandbox::Image, name: &str) -> Result<Option<Vec<u8>
         .ok_or("unsquashfs (squashfs-tools) is needed on the host to read the SWARog manifest of the build image")?;
     let found = if let Some(sha384) = of_plugin {
         crate::plugins::store::file_of_image(tool, rootfs, sha384, name, MAX_IMAGE_MANIFEST).map_err(|e| match e {
-            crate::plugins::Refused::Modified => String::from(crate::plugins::build::Stop::from(e)),
-            e => format!("the image of a plugin: {}", e.said().en),
+            crate::plugins::Refused::Modified => Said::from(crate::plugins::build::Stop::from(e)),
+            e => said!("the image of a plugin: {said}", said = e.said().en),
         })?
     } else {
-        let out = std::process::Command::new(tool).arg("-cat").arg(rootfs).arg(name).output().map_err(|e| format!("unsquashfs: {}", e))?;
+        let out = std::process::Command::new(tool).arg("-cat").arg(rootfs).arg(name).output().map_err(|e| said!("unsquashfs: {why}", why = e))?;
         Some(out.stdout).filter(|o| out.status.success() && !o.is_empty())
     };
     cache.lock().unwrap().insert(ks, (key, found.clone()));
@@ -727,11 +725,11 @@ pub enum PassOrigin {
     Image,
     Plugin(crate::plugins::scan::ScannedBy),
     /// Nowhere, and why.
-    Stopped(String),
+    Stopped(Said),
 }
 
 impl PassOrigin {
-    pub fn stopped(&self) -> Option<&str> {
+    pub fn stopped(&self) -> Option<&Said> {
         match self {
             PassOrigin::Stopped(why) => Some(why),
             _ => None,
@@ -746,7 +744,7 @@ pub struct Plan {
     /// Scan the returned binaries on the host (x86 targets, SWARog not off).
     pub scan: bool,
     /// Why this job's result cannot be scanned, whatever the policy says.
-    pub unscannable: Option<String>,
+    pub unscannable: Option<Said>,
     /// Build with SWARog from the start (`enable = true`).
     pub first_with_swarog: bool,
     /// Target features in LLVM spelling (scan and pass).
@@ -791,24 +789,24 @@ impl Plan {
     }
 
     /// Why the result is not scanned; `None` when it is.
-    pub fn not_scanned(&self) -> Option<&str> {
+    pub fn not_scanned(&self) -> Option<Said> {
         if self.policy.enable == Enable::Off {
-            Some("[swarog] enable = false: SWARog and the scan are off")
+            Some(said!("[swarog] enable = false: SWARog and the scan are off"))
         } else {
-            self.unscannable.as_deref()
+            self.unscannable.clone()
         }
     }
 
     /// True when a SWARog build can run at all in this image.
-    pub fn can_apply(&self) -> Result<(), String> {
+    pub fn can_apply(&self) -> Result<(), Said> {
         if let Some(why) = self.origin.stopped() {
-            return Err(why.to_string());
+            return Err(why.clone());
         }
         if self.plugin.is_none() {
-            return Err("this server has no SWARog for this build: no authorized plugin swarog is for this language, and the build image holds none".to_string());
+            return Err(said!("this server has no SWARog for this build: no authorized plugin swarog is for this language, and the build image holds none"));
         }
         if let Some(cc) = &self.compiler_overridden {
-            return Err(format!("[[rules]] env sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
+            return Err(said!("[[rules]] env sets {cc} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
         }
         if let Some(why) = &self.unscannable {
             return Err(why.clone());
@@ -817,7 +815,7 @@ impl Plan {
     }
 
     /// Whether a build in this image could have SWARog, for advice.
-    pub fn has_swarog(&self, image: crate::sandbox::Image) -> Result<bool, String> {
+    pub fn has_swarog(&self, image: crate::sandbox::Image) -> Result<bool, Said> {
         match &self.origin {
             PassOrigin::Image => plugin_identity(image).map(|p| p.is_some()),
             PassOrigin::Plugin(_) => Ok(true),
@@ -883,7 +881,7 @@ pub fn plan(
         None => hwdefaults::build_host_family(),
     };
     let unscannable = (family != Some(Family::X86)).then(|| {
-        format!("the scan reads x86 code only, and the target is {}", target.unwrap_or("the build host's own architecture, which is not x86"))
+        said!("the scan reads x86 code only, and the target is {target}", target = target.map_or_else(|| said!("the build host's own architecture, which is not x86"), Said::from))
     });
     Plan {
         target_cpu: ct.swarog_cpu(profile),
@@ -914,7 +912,7 @@ pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResu
 
 /// Scans every file of the output directory that the artifact may hold (see
 /// `outputs::files`); `file` is the path relative to `dir`.
-pub fn scan_dir(dir: &Path, profile_flags: &[String]) -> Result<Vec<ScanResult>, String> {
+pub fn scan_dir(dir: &Path, profile_flags: &[String]) -> Result<Vec<ScanResult>, Said> {
     let (out, unreadable) = scan_outputs(dir, profile_flags)?;
     match unreadable.into_iter().next() {
         Some((_, e)) => Err(e),
@@ -924,12 +922,12 @@ pub fn scan_dir(dir: &Path, profile_flags: &[String]) -> Result<Vec<ScanResult>,
 
 /// The scan results and, apart from them, the static libraries that could not
 /// be scanned (file, reason): a build may go on without those (`leftout`).
-pub type Scanned = (Vec<ScanResult>, Vec<(String, String)>);
+pub type Scanned = (Vec<ScanResult>, Vec<(String, Said)>);
 
 /// [`scan_dir`] for a build: any other file that cannot be scanned is an
 /// error. The files are read in a child process (`isaguard::ask`).
 pub fn scan_outputs(dir: &Path, profile_flags: &[String]) -> Result<Scanned, crate::isaguard::Failure> {
-    let refused = |message: String| crate::isaguard::Failure { message, broken: false };
+    let refused = |message: Said| crate::isaguard::Failure { message, broken: false };
     let question = crate::isaguard::Question::Scan { flags: profile_flags.to_vec() };
     let answer: ScanAnswer = crate::isaguard::ask(dir, &question)?;
     // An answer about a file that is not there is no answer.
@@ -937,7 +935,7 @@ pub fn scan_outputs(dir: &Path, profile_flags: &[String]) -> Result<Scanned, cra
     let mut named = BTreeSet::new();
     let all = answer.files.iter().map(|(r, _)| &r.file).chain(answer.unreadable.iter().map(|(f, _)| f));
     if !all.into_iter().all(|f| have.contains(f) && named.insert(f.clone())) {
-        return Err(crate::isaguard::Failure { message: "the ISA scan named a file the build did not return".to_string(), broken: true });
+        return Err(crate::isaguard::Failure { message: said!("the ISA scan named a file the build did not return"), broken: true });
     }
     let files = answer.files.into_iter().map(|(mut r, origins)| {
         for (v, origin) in r.violations.iter_mut().zip(origins) {
@@ -945,7 +943,7 @@ pub fn scan_outputs(dir: &Path, profile_flags: &[String]) -> Result<Scanned, cra
         }
         r
     });
-    Ok((files.collect(), answer.unreadable))
+    Ok((files.collect(), answer.unreadable.into_iter().map(|(f, why)| (f, crate::tool_words::said(&why))).collect()))
 }
 
 /// What the child answers to `Question::Scan`. The metadata leaves the origin
@@ -1080,22 +1078,14 @@ fn exception_used(e: &Exception, exceptions: &[Exception], scans: &[ScanResult])
 /// Warnings about `[[swarog.exception]]` itself: it is deprecated (CPUID
 /// guards are proven now), and an entry that accepts nothing here is named.
 /// `scans`: the findings that are left after the guard proofs.
-pub fn exception_warnings(exceptions: &[Exception], scans: &[ScanResult]) -> Vec<String> {
+pub fn exception_warnings(exceptions: &[Exception], scans: &[ScanResult]) -> Vec<Said> {
     if exceptions.is_empty() {
         return Vec::new();
     }
-    let mut w = vec![format!(
-        "[[swarog.exception]] is deprecated and will be removed in a later release: code proven to run only after a CPUID test \
-         is accepted without it. It is still honoured for code that cannot be proven; {} of {} entries accepted something in this build.",
-        exceptions.iter().filter(|e| exception_used(e, exceptions, scans)).count(),
-        exceptions.len()
-    )];
+    let mut w = vec![said!("[[swarog.exception]] is deprecated and will be removed in a later release: code proven to run only after a CPUID test \
+         is accepted without it. It is still honoured for code that cannot be proven; {count} of {count2} entries accepted something in this build.", count = exceptions.iter().filter(|e| exception_used(e, exceptions, scans)).count(), count2 = exceptions.len())];
     for e in exceptions.iter().filter(|e| !exception_used(e, exceptions, scans)) {
-        w.push(format!(
-            "[[swarog.exception]] {:?} (features {}) is not needed for this target and build; remove it if no other target needs it",
-            e.file,
-            e.features.join("+")
-        ));
+        w.push(said!("[[swarog.exception]] {file} (features {features}) is not needed for this target and build; remove it if no other target needs it", file = format!("{:?}", e.file), features = e.features.join("+")));
     }
     w
 }
@@ -1103,46 +1093,35 @@ pub fn exception_warnings(exceptions: &[Exception], scans: &[ScanResult]) -> Vec
 /// One sentence per file that was not fully checked: its control flow reaches
 /// bytes that do not decode, or could not be followed to the end. Proofs and
 /// exceptions do not clear this.
-pub fn not_fully_checked(scans: &[ScanResult]) -> Vec<String> {
+pub fn not_fully_checked(scans: &[ScanResult]) -> Vec<Said> {
     scans
         .iter()
         .filter(|r| r.not_fully_checked())
         .map(|r| {
             if r.undecodable_reached == 0 {
-                return format!(
-                    "{}: not fully checked: too many branches to follow all of them, so it is not known whether the code \
-                     runs into bytes that cannot be decoded",
-                    r.file
-                );
+                return said!("{file}: not fully checked: too many branches to follow all of them, so it is not known whether the code \
+                     runs into bytes that cannot be decoded", file = r.file);
             }
             let at = if r.undecodable_reached_at.is_empty() { String::new() } else { format!(": {}", r.undecodable_reached_at.join(", ")) };
-            format!(
-                "{}: not fully checked: the code runs into bytes that cannot be decoded ({}{at}): newer instructions than the \
-                 decoder knows, or data taken for code; what they need was not checked against the target CPU",
-                r.file, r.undecodable_reached
-            )
+            said!("{file}: not fully checked: the code runs into bytes that cannot be decoded ({count}{at}): newer instructions than the \
+                 decoder knows, or data taken for code; what they need was not checked against the target CPU", file = r.file, count = r.undecodable_reached, at)
         })
         .collect()
 }
 
 /// Short text of the violations for an error message (first 5 per file).
-pub fn violations_text(scans: &[ScanResult]) -> String {
-    let mut s = String::new();
+pub fn violations_text(scans: &[ScanResult]) -> Said {
+    let mut s = Said::default();
     for r in scans.iter().filter(|r| r.outside > 0) {
         let mn: Vec<String> = r.by_mnemonic.iter().map(|(k, v)| format!("{} x{}", k, v)).collect();
-        s.push_str(&format!("{}: {} of {} instructions outside the target ({})\n", r.file, r.outside, r.instructions, mn.join(", ")));
+        s.push(said!("{file}: {outside} of {instructions} instructions outside the target ({names})\n", file = r.file, outside = r.outside, instructions = r.instructions, names = mn.join(", ")));
         for v in r.violations.iter().take(5) {
-            s.push_str(&format!(
-                "  {} {} needs {} in {}",
-                v.address,
-                v.instruction,
-                v.needs.join("+"),
-                v.function.as_deref().unwrap_or("?")
-            ));
+            s.push(said!("  {address} {instruction} needs {needs} in {function}", address = v.address, instruction = v.instruction, needs = v.needs.join("+"), function = v.function.as_deref().unwrap_or("?")));
             match (v.guard.as_deref(), v.reason.as_deref()) {
-                (Some("unguarded"), Some(why)) => s.push_str(&format!(": UNGUARDED ({})\n", why)),
-                (Some(state), Some(why)) => s.push_str(&format!(": guard {} ({})\n", state.to_ascii_uppercase(), why)),
-                _ => s.push('\n'),
+                (Some("unguarded"), Some(why)) => s.push(said!(": UNGUARDED ({why})\n", why = crate::tool_words::said(why))),
+                (Some("unknown"), Some(why)) => s.push(said!(": guard UNKNOWN ({why})\n", why = crate::tool_words::said(why))),
+                (Some(state), Some(why)) => s.push(said!(": guard {state} ({why})\n", state = state.to_ascii_uppercase(), why)),
+                _ => s.push("\n"),
             }
         }
     }
@@ -1333,46 +1312,36 @@ pub struct InlineSite {
 
 impl InlineSummary {
     /// What was left in inline assembly, for the error of a failed build. Empty: nothing.
-    pub fn left_text(&self) -> String {
+    pub fn left_text(&self) -> Said {
         const SHOWN: usize = 10;
         let refused: Vec<_> = self.sites.iter().filter(|s| s.action != "replaced" && s.instruction != "rep bsf").collect();
-        let mut t = String::new();
+        let mut t = Said::default();
         if !refused.is_empty() {
-            t += "left in inline assembly, as the build reports:\n";
+            t.push(said!("left in inline assembly, as the build reports:\n"));
             for s in refused.iter().take(SHOWN) {
                 let line = if s.line > 0 { format!(":{}", s.line) } else { String::new() };
-                let function = if s.function.is_empty() { String::new() } else { format!(" in {}", s.function) };
+                let function = if s.function.is_empty() { Said::default() } else { said!(" in {function}", function = s.function) };
                 let instruction = if s.instruction.is_empty() { String::new() } else { format!(" {}", s.instruction) };
-                t += &format!("  {}{line}{function}{instruction}: {}\n", s.file, s.reason);
+                t.push(said!("  {file}{line}{function}{instruction}: {reason}\n", file = s.file, line, function, instruction, reason = crate::tool_words::said(&s.reason)));
             }
             if refused.len() > SHOWN {
-                t += "  ...\n";
+                t.push("  ...\n");
             }
         }
         t
     }
 
     /// As for assembly files: the scan accepts `tzcnt` on a CPU without it.
-    pub fn warnings(&self) -> Vec<String> {
+    pub fn warnings(&self) -> Vec<Said> {
         let left: Vec<String> =
             (self.sites.iter()).filter(|s| s.action != "replaced" && s.instruction.starts_with("tzcnt")).map(|s| format!("{} ({})", s.function, s.file)).collect();
         let mut w = Vec::new();
         if !left.is_empty() {
-            w.push(format!(
-                "the build reports: tzcnt written in inline assembly was not replaced; it gives another result for 0 on the target CPU: {}{}",
-                left.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
-                if left.len() > 5 { ", ..." } else { "" }
-            ));
+            w.push(said!("the build reports: tzcnt written in inline assembly was not replaced; it gives another result for 0 on the target CPU: {left}{count}", left = left.iter().take(5).cloned().collect::<Vec<_>>().join(", "), count = if left.len() > 5 { ", ..." } else { "" }));
         }
         let unread: Vec<_> = self.sites.iter().filter(|s| s.action != "replaced" && s.reason.starts_with("not read: ")).collect();
         if let Some(s) = unread.first() {
-            w.push(format!(
-                "the build reports: {} place(s) in inline assembly were not understood by SWARog, the first is in {} ({}): {}",
-                unread.len(),
-                if s.function.is_empty() { "code outside functions" } else { s.function.as_str() },
-                s.file,
-                s.reason
-            ));
+            w.push(said!("the build reports: {count} place(s) in inline assembly were not understood by SWARog, the first is in {place} ({file}): {reason}", count = unread.len(), place = if s.function.is_empty() { said!("code outside functions") } else { s.function.as_str().into() }, file = s.file, reason = crate::tool_words::said(&s.reason)));
         }
         w
     }
@@ -1396,22 +1365,22 @@ pub struct X87Summary {
 impl X87Summary {
     /// Human-readable warning for job metadata and logs; empty when no module
     /// reported unrounded x87 arithmetic.
-    pub fn warnings(&self) -> Vec<String> {
+    pub fn warnings(&self) -> Vec<Said> {
         if self.types.is_empty() {
             return Vec::new();
         }
-        let kinds = self.types.join(" and ");
-        let tail = if self.exact_mode {
-            "double is not exact yet"
-        } else if self.types.iter().any(|t| t == "float") {
-            "set [swarog] x87 = \"exact\" (or SWAROG_X87=exact) for exact float rounding; double is not exact yet"
-        } else {
-            "set [swarog] x87 = \"exact\" (or SWAROG_X87=exact) once double is supported; double is not exact yet"
+        let kinds = match self.types.len() {
+            2 => said!("{one} and {other}", one = self.types[0], other = self.types[1]),
+            _ => self.types.join(" and ").into(),
         };
-        vec![format!(
-            "the build reports: {} module(s) run {} arithmetic on x87 (80-bit intermediates); low bits may differ from SSE/AVX ({})",
-            self.modules, kinds, tail
-        )]
+        let tail = if self.exact_mode {
+            said!("double is not exact yet")
+        } else if self.types.iter().any(|t| t == "float") {
+            said!("set [swarog] x87 = \"exact\" (or SWAROG_X87=exact) for exact float rounding; double is not exact yet")
+        } else {
+            said!("set [swarog] x87 = \"exact\" (or SWAROG_X87=exact) once double is supported; double is not exact yet")
+        };
+        vec![said!("the build reports: {modules} module(s) run {kinds} arithmetic on x87 (80-bit intermediates); low bits may differ from SSE/AVX ({tail})", modules = self.modules, kinds, tail)]
     }
 }
 
@@ -1456,48 +1425,39 @@ pub struct AssemblyFile {
 
 impl AssemblySummary {
     /// What was left in assembly files, for the error of a failed build. Empty: nothing.
-    pub fn left_text(&self) -> String {
+    pub fn left_text(&self) -> Said {
         const SHOWN: usize = 10;
-        let mut t = String::new();
+        let mut t = Said::default();
         // `rep bsf` is no violation: it is written for processors with and without tzcnt.
         let refused: Vec<_> = self.sites.iter().filter(|s| s.action != "replaced" && s.instruction != "rep bsf").collect();
         if !refused.is_empty() {
-            t += "left in assembly files, as the build reports:\n";
+            t.push(said!("left in assembly files, as the build reports:\n"));
             for s in refused.iter().take(SHOWN) {
-                t += &format!("  {}:{} {}: {}\n", s.file, s.line, s.instruction, s.reason);
+                t.push(said!("  {file}:{line} {instruction}: {reason}\n", file = s.file, line = s.line, instruction = s.instruction, reason = crate::tool_words::said(&s.reason)));
             }
             if refused.len() > SHOWN {
-                t += "  ...\n";
+                t.push("  ...\n");
             }
         }
         for f in self.files_not_read.iter().take(SHOWN) {
-            t += &format!("assembly file {} was not looked at: {}\n", f.file, f.reason);
+            t.push(said!("assembly file {file} was not looked at: {reason}\n", file = f.file, reason = crate::tool_words::said(&f.reason)));
         }
         t
     }
 
     /// The scan accepts `tzcnt` on a CPU without it, because compilers write it as `rep bsf`.
     /// One written by hand is only known here.
-    pub fn warnings(&self) -> Vec<String> {
+    pub fn warnings(&self) -> Vec<Said> {
         let mut w = Vec::new();
         let left: Vec<String> = (self.sites.iter())
             .filter(|s| s.action != "replaced" && s.instruction == "tzcnt")
             .map(|s| format!("{}:{}", s.file, s.line))
             .collect();
         if !left.is_empty() {
-            w.push(format!(
-                "the build reports: tzcnt written in assembly was not replaced; it gives another result for 0 on the target CPU: {}{}",
-                left.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
-                if left.len() > 5 { ", ..." } else { "" }
-            ));
+            w.push(said!("the build reports: tzcnt written in assembly was not replaced; it gives another result for 0 on the target CPU: {left}{count}", left = left.iter().take(5).cloned().collect::<Vec<_>>().join(", "), count = if left.len() > 5 { ", ..." } else { "" }));
         }
         if let Some(f) = self.files_not_read.first() {
-            w.push(format!(
-                "the build reports: {} assembly file(s) were not looked at by SWARog, the first is {}: {}",
-                self.files_not_read.len(),
-                f.file,
-                f.reason
-            ));
+            w.push(said!("the build reports: {count} assembly file(s) were not looked at by SWARog, the first is {file}: {reason}", count = self.files_not_read.len(), file = f.file, reason = crate::tool_words::said(&f.reason)));
         }
         w
     }
@@ -1531,7 +1491,7 @@ fn printable(s: &str) -> String {
 /// The pass's reports in `<out>/.koval-swarog/`, read in a child process.
 pub fn read_reports(out_dir: &Path) -> ReportSummary {
     crate::isaguard::ask(out_dir, &crate::isaguard::Question::Reports)
-        .unwrap_or_else(|e| ReportSummary { not_read: Some(e.message), ..Default::default() })
+        .unwrap_or_else(|e| ReportSummary { not_read: Some(e.message.into()), ..Default::default() })
 }
 
 /// Adds a value to a list of at most `REPORT_MAX_VALUES`; `false`: no room.
@@ -1709,7 +1669,7 @@ pub struct Metadata {
     /// Whether the returned artifact was built with SWARog.
     pub applied: bool,
     /// Why SWARog was (or was not) applied, in words.
-    pub decision: String,
+    pub decision: Said,
     /// Who the pass is: from the image's manifest, or from the plugin `package`.
     pub plugin: Option<PluginIdentity>,
     /// The plugin whose files were used; absent: those of the image, or none.
@@ -1744,8 +1704,8 @@ pub struct Metadata {
     /// Why the rebuild of `auto` did not happen, when that build did not
     /// finish (time limit, VM or server error). Such a result is not cached.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rebuild_failed: Option<String>,
-    pub warnings: Vec<String>,
+    pub rebuild_failed: Option<Said>,
+    pub warnings: Vec<Said>,
     /// Returned files the scan did not read.
     pub unread: crate::unread::Unread,
     /// The scan did not finish, which says nothing about the files.
@@ -1753,10 +1713,28 @@ pub struct Metadata {
     pub scan_broken: bool,
     /// Why the scan looked at no instruction; goes to `build_metadata.isa_scan`.
     #[serde(skip)]
-    pub not_checked: Option<String>,
+    pub not_checked: Option<Said>,
 }
 
 impl Metadata {
+    /// Every sentence in it that a person is shown.
+    pub fn sentences(&self) -> Vec<Said> {
+        let mut all = vec![self.decision.clone()];
+        all.extend(self.rebuild_failed.clone());
+        all.extend(self.warnings.iter().cloned());
+        all.extend(self.hint.iter().filter_map(|h| h.plugin_stopped.clone()));
+        all.extend(self.left_out.iter().map(|l| l.reason.clone()));
+        all.extend(self.unread.files.iter().map(|f| f.reason.clone()));
+        if let Some(r) = &self.guest_report {
+            all.extend(r.not_read.as_deref().map(crate::tool_words::said));
+            let files = r.assembly.iter().flat_map(|a| a.sites.iter().map(|s| &s.reason).chain(a.files_not_read.iter().map(|f| &f.reason)));
+            let blocks = r.inline_assembly.iter().flat_map(|a| a.sites.iter().map(|s| &s.reason));
+            let reasons: BTreeSet<&String> = files.chain(blocks).collect();
+            all.extend(reasons.into_iter().map(|r| crate::tool_words::said(r)));
+        }
+        all
+    }
+
     /// Whether a part of the work did not finish for a reason that is not the
     /// project's: the next attempt may do better, so this one is not cached.
     pub fn unfinished(&self) -> bool {
@@ -2230,7 +2208,7 @@ mod tests {
                 ..Default::default()
             }]
         };
-        let stale = |e: &[Exception], s: &[ScanResult]| -> Vec<String> {
+        let stale = |e: &[Exception], s: &[ScanResult]| -> Vec<Said> {
             exception_warnings(e, s).into_iter().filter(|w| w.contains("not needed")).collect()
         };
         let two = [entry(&["lzcnt"]), entry(&["avx2"])];
@@ -2289,7 +2267,7 @@ mod tests {
         let w = a.warnings();
         assert!(w.len() == 2 && w[0].contains("a.S:9") && w[1].contains("b.S"), "{w:?}");
         let t = a.left_text();
-        assert!(t.contains("a.S:9 tzcnt: it writes the stack pointer") && t.contains("b.S was not looked at"), "{t}");
+        assert!(t.contains("a.S:9 tzcnt: it writes the stack pointer") && t.contains("b.S was not looked at"), "{t:?}");
         // More places than are kept: said, and the numbers stay whole.
         let many: Vec<String> = (0..3000).map(|i| shlx.replace("7", &i.to_string())).collect();
         std::fs::write(r.join("asm-4-0.json"), file("d.S", &format!(r#"{{"status":"rewritten","sites_total":3000,"sites":[{}]}}"#, many.join(",")))).unwrap();
@@ -2327,7 +2305,7 @@ mod tests {
         std::fs::write(r.join("1.json"), module("null")).unwrap();
         std::fs::write(r.join("2.json"), module(&format!(r#"{{"kept":0,"sites_total":1,"sites":[{}]}}"#, site("h", 0, "", raw)))).unwrap();
         let i = read_report_files(&d).inline_assembly.unwrap();
-        assert!(i.left_text().contains("  a.c in h: not read: raw bytes"), "{}", i.left_text());
+        assert!(i.left_text().contains("  a.c in h: not read: raw bytes"), "{:?}", i.left_text());
         assert_eq!(i.warnings(), ["the build reports: 1 place(s) in inline assembly were not understood by SWARog, the first is in h (a.c): not read: raw bytes in the code (.long)"]);
         // a report without the member, and one with an unknown field
         std::fs::write(r.join("1.json"), module("null")).unwrap();
@@ -2431,7 +2409,7 @@ mod tests {
         assert!(parse_policy(&ex(&all(""))).is_ok());
         for missing in ["file", "features", "reason", "until"] {
             let e = parse_policy(&ex(&all(missing))).expect_err(missing);
-            assert!(e.starts_with(CODE_EXCEPTION) && e.contains(missing), "{}", e);
+            assert!(e.starts_with(CODE_EXCEPTION) && e.contains(missing), "{:?}", e);
         }
         for bad in [
             "reason = \"\"",
@@ -2471,7 +2449,7 @@ mod tests {
         assert!(check_exceptions_current(&mk("2027-01-01"), today).is_ok());
         assert!(check_exceptions_current(&mk("roadmap item"), today).is_ok());
         let e = check_exceptions_current(&mk("2026-12-17"), today).unwrap_err();
-        assert!(e.starts_with(CODE_EXCEPTION) && e.contains("expired"), "{}", e);
+        assert!(e.starts_with(CODE_EXCEPTION) && e.contains("expired"), "{:?}", e);
     }
 
     #[test]

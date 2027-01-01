@@ -13,6 +13,7 @@
 //! under the rules of project addresses, each with a digest or a full commit
 //! ([`crate::fetched`]).
 
+use crate::said::{said, Said};
 use schema::{plan::{PlanKey, PlanSetting}, BuildOptions, RecipeUsed, SwarogEnable, SwarogRequest};
 use sha2::{Digest, Sha384};
 
@@ -45,18 +46,18 @@ pub struct Files {
     recipe_has: Vec<String>,
 }
 
-fn tables(text: &str) -> Result<Vec<String>, String> {
-    let all: toml::Table = toml::from_str(text).map_err(|e| format!("Failed to parse {PROJECT}: {}", e.message()))?;
+fn tables(text: &str) -> Result<Vec<String>, Said> {
+    let all: toml::Table = toml::from_str(text).map_err(|e| said!("Failed to parse {project}: {why}", project = PROJECT, why = e.message()))?;
     Ok(all.keys().cloned().collect())
 }
 
 /// The parsers name the project's file; this names the recipe instead.
-pub(crate) fn of_recipe(message: String) -> String {
-    message.replacen(PROJECT, RECIPE, 1)
+pub(crate) fn of_recipe(message: impl Into<Said>) -> Said {
+    message.into().map(|m| m.replacen(PROJECT, RECIPE, 1))
 }
 
 impl Files {
-    pub fn new(project: String, recipe: Option<&str>) -> Result<Files, String> {
+    pub fn new(project: String, recipe: Option<&str>) -> Result<Files, Said> {
         let recipe = recipe.unwrap_or_default().to_string();
         Ok(Files { project_has: tables(&project)?, recipe_has: tables(&recipe).map_err(of_recipe)?, project, recipe })
     }
@@ -81,17 +82,17 @@ impl Files {
     }
 
     /// Reads `table` with its parser; an error names the right file.
-    pub fn read<T>(&self, table: &str, parse: impl FnOnce(&str) -> Result<T, String>) -> Result<T, String> {
+    pub fn read<T, E: Into<Said>>(&self, table: &str, parse: impl FnOnce(&str) -> Result<T, E>) -> Result<T, Said> {
         parse(self.text(table)).map_err(|e| self.named(table, e))
     }
 
-    pub fn named(&self, table: &str, message: String) -> String {
-        if self.by_recipe(table) { of_recipe(message) } else { message }
+    pub fn named(&self, table: &str, message: impl Into<Said>) -> Said {
+        if self.by_recipe(table) { of_recipe(message) } else { message.into() }
     }
 
     /// `[[rules]]` and `[defaults]`, each from the file that decides it.
-    pub fn rules_and_defaults(&self) -> Result<KovalToml, String> {
-        let parse = |text: &str| toml::from_str::<KovalToml>(text).map_err(|e| format!("Failed to parse {PROJECT}: {}", e.message()));
+    pub fn rules_and_defaults(&self) -> Result<KovalToml, Said> {
+        let parse = |text: &str| toml::from_str::<KovalToml>(text).map_err(|e| said!("Failed to parse {project}: {why}", project = PROJECT, why = e.message()));
         let project = parse(&self.project)?;
         let recipe = parse(&self.recipe).map_err(of_recipe)?;
         let rules: Vec<ForgeRule> = if self.by_recipe("rules") { recipe.rules } else { project.rules };
@@ -107,7 +108,7 @@ impl Files {
     /// Each key of `[swarog]` with the one that decided it: the last of
     /// project, recipe and request that changed the value, else the first that
     /// wrote it.
-    fn swarog_keys(&self, job: &Job, without_table: Enable) -> Result<Vec<PlanKey>, String> {
+    fn swarog_keys(&self, job: &Job, without_table: Enable) -> Result<Vec<PlanKey>, Said> {
         let wrote = |text: &str, key: &str| toml::from_str::<toml::Table>(text).ok().and_then(|t| t.get("swarog")?.get(key).cloned()).is_some();
         let values = |p: &Policy| {
             let word = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
@@ -146,7 +147,7 @@ impl Files {
 
     /// For each table, who had a say in it, the first one first.
     /// `without_table`: the mode of the language without a `[swarog]` table.
-    pub fn settings(&self, job: &Job, without_table: Enable) -> Result<Vec<PlanSetting>, String> {
+    pub fn settings(&self, job: &Job, without_table: Enable) -> Result<Vec<PlanSetting>, Said> {
         let o = &job.options;
         let asked = |table: &str| match table {
             "c" => !o.configure_args.is_empty() || !o.make_args.is_empty() || o.source_dir.is_some() || job.cmake_args.as_ref().is_some_and(|a| !a.is_empty()),
@@ -183,31 +184,32 @@ impl Files {
 
 /// Checks the recipe of a request before the job is stored. What only the
 /// project can tell (its build system, its directories) is checked later.
-pub fn validate(text: &str) -> Result<(), String> {
+pub fn validate(text: &str) -> Result<(), Said> {
     // A message may quote the recipe: one short line without control characters.
-    check(text).map_err(|e| {
+    let short = |e: &str| {
         let mut line: String = e.chars().map(|c| if c.is_control() { ' ' } else { c }).take(MESSAGE_MAX).collect();
         if e.chars().count() > MESSAGE_MAX {
             line.push_str("...");
         }
         line
-    })
+    };
+    check(text).map_err(|e| e.map(short))
 }
 
-fn check(text: &str) -> Result<(), String> {
+fn check(text: &str) -> Result<(), Said> {
     if text.len() > MAX_BYTES {
-        return Err(format!("the recipe is too large: {} bytes (at most {MAX_BYTES} bytes)", text.len()));
+        return Err(said!("the recipe is too large: {count} bytes (at most {max_bytes} bytes)", count = text.len(), max_bytes = MAX_BYTES));
     }
     let files = Files::new(String::new(), Some(text))?;
     if let Some(unknown) = files.recipe_has.iter().find(|t| !TABLES.contains(&t.as_str())) {
         let shown: String = unknown.chars().take(40).collect();
-        return Err(format!("recipe: unknown table {shown:?} (known: {})", TABLES.join(", ")));
+        return Err(said!("recipe: unknown table {shown} (known: {tables})", shown = format!("{:?}", shown), tables = TABLES.join(", ")));
     }
     if files.recipe_has.is_empty() {
-        return Err(format!("the recipe has no table (known: {})", TABLES.join(", ")));
+        return Err(said!("the recipe has no table (known: {tables})", tables = TABLES.join(", ")));
     }
     files.rules_and_defaults()?;
-    let each = |text: &str| -> Result<(), String> {
+    let each = |text: &str| -> Result<(), Said> {
         crate::backend::c::check_rule_flags(text)?;
         crate::options::arguments_of_file(text)?;
         crate::backend::c::merge_cmake_args(&crate::backend::c::toml_cmake_args(text)?, &[])?;
@@ -217,39 +219,38 @@ fn check(text: &str) -> Result<(), String> {
         crate::extlink::parse_policy(text, &crate::extlink::builtin())?;
         crate::timetravel::parse_policy(text)?;
         if crate::guard::file_policy(text)? == Some(crate::advisories::check::Policy::Off) {
-            return Err("koval.toml: [guard] policy = \"off\" is not allowed: a recipe can only add checking".to_string());
+            return Err(said!("koval.toml: [guard] policy = \"off\" is not allowed: a recipe can only add checking"));
         }
         Ok(())
     };
     each(text).map_err(|e| {
         // A code of the build does not belong to a refused request.
-        let e = match e.split_once(": ") {
+        of_recipe(e.map(|e| match e.split_once(": ") {
             Some((code, rest)) if code.starts_with("KV-B") => rest.to_string(),
-            _ => e,
-        };
-        of_recipe(e)
+            _ => e.to_string(),
+        }))
     })?;
     policy(text).map(drop)
 }
 
 /// `[swarog]` of a recipe; `None` without one. Refuses whatever would let
 /// something pass that is refused without the recipe.
-fn policy(text: &str) -> Result<Option<(SwarogRequest, bool)>, String> {
-    let all: toml::Table = toml::from_str(text).map_err(|e| format!("Failed to parse {RECIPE}: {}", e.message()))?;
+fn policy(text: &str) -> Result<Option<(SwarogRequest, bool)>, Said> {
+    let all: toml::Table = toml::from_str(text).map_err(|e| said!("Failed to parse {recipe}: {why}", recipe = RECIPE, why = e.message()))?;
     let Some(table) = all.get("swarog") else { return Ok(None) };
-    let refused = |what: &str| Err(format!("{RECIPE} [swarog]: {what}: a recipe can only add checking; only the project's own koval.toml can take it away"));
+    let refused = |what: Said| Err(said!("{recipe} [swarog]: {what}: a recipe can only add checking; only the project's own koval.toml can take it away", recipe = RECIPE, what));
     if table.get("exception").is_some() {
-        return refused("exception is not allowed");
+        return refused(said!("exception is not allowed"));
     }
     let p: Policy = crate::swarog::parse_policy(text).map_err(of_recipe)?;
     let enable = match p.enable {
         Enable::On => SwarogEnable::Bool(true),
         Enable::Auto => SwarogEnable::Mode("auto".to_string()),
-        Enable::Off => return refused("enable = false is not allowed"),
-        Enable::Scan => return refused("enable = \"scan\" is not allowed"),
+        Enable::Off => return refused(said!("enable = false is not allowed")),
+        Enable::Scan => return refused(said!("enable = \"scan\" is not allowed")),
     };
     if p.on_violation == OnViolation::Warn {
-        return refused("on_violation = \"warn\" is not allowed");
+        return refused(said!("on_violation = \"warn\" is not allowed"));
     }
     let allow = table.get("allow").is_some().then_some(p.allow);
     Ok(Some((SwarogRequest { enable: Some(enable), allow }, table.get("on_violation").is_some())))
@@ -257,7 +258,7 @@ fn policy(text: &str) -> Result<Option<(SwarogRequest, bool)>, String> {
 
 /// Lays `[swarog]` of the recipe over the project's policy, as the request is
 /// laid over both afterwards.
-pub fn tighten(policy_of_project: &mut Policy, options: &BuildOptions) -> Result<(), String> {
+pub fn tighten(policy_of_project: &mut Policy, options: &BuildOptions) -> Result<(), Said> {
     let Some((request, error)) = options.recipe.as_deref().map(policy).transpose()?.flatten() else { return Ok(()) };
     crate::swarog::apply_request(policy_of_project, &request)?;
     if error {

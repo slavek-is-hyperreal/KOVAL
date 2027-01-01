@@ -37,6 +37,8 @@ pub mod planning;
 pub mod plugins;
 pub mod plan_report;
 pub mod sandbox;
+pub mod said;
+pub mod tool_words;
 pub mod swarog;
 pub mod swarog_hint;
 pub mod isaguard;
@@ -1516,10 +1518,32 @@ mod tests {
         let res_process = crate::worker::process_job(&conn_mutex, job, &artifacts_dir);
         assert!(res_process.is_ok());
 
-        let conn = conn_mutex.lock().unwrap();
-        let job_status = db::get_job_status(&conn, job_id).unwrap().unwrap();
+        let job_status = db::get_job_status(&conn_mutex.lock().unwrap(), job_id).unwrap().unwrap();
         assert_eq!(job_status.status, "failed");
         assert_eq!(job_status.error_msg.unwrap(), "Only https:// project URLs are permitted");
+
+        // Both languages in the status: as stored by the worker, looked up for
+        // a fixed sentence of an older job, and nothing for unknown words.
+        let of = |message: Option<&str>| {
+            if let Some(m) = message {
+                conn_mutex.lock().unwrap().execute("UPDATE jobs SET error_msg = ?1, error_text_json = NULL", [m]).unwrap();
+            }
+            let uri = format!("/build/{job_id}/status");
+            let req = Request::builder().uri(uri).header(header::AUTHORIZATION, "Bearer test_bearer").body(Body::empty()).unwrap();
+            let app = app.clone();
+            async move {
+                let res = app.oneshot(req).await.unwrap();
+                serde_json::from_slice::<Value>(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap()
+            }
+        };
+        let stored: Option<String> = conn_mutex.lock().unwrap().query_row("SELECT error_text_json FROM jobs", [], |r| r.get(0)).unwrap();
+        assert!(stored.is_some());
+        for message in [None, Some(crate::worker::CANCELLED_MSG), Some(crate::recovery::INTERRUPTED)] {
+            let v = of(message).await;
+            assert_eq!(v["error_text"]["en"], v["error_msg"], "{v}");
+            assert!(v["error_text"]["pl"].as_str().is_some_and(|pl| v["error_msg"] != pl), "{v}");
+        }
+        assert!(of(Some("words of a stranger")).await.get("error_text").is_none());
     }
 
     fn build_payload_with(cmake_args: &str) -> String {

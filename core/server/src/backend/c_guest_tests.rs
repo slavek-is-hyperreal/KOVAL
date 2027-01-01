@@ -251,7 +251,7 @@ install(TARGETS foo prog RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
         ext_link: None,
         rootfs: Path::new("/nonexistent").into(),
     };
-    let run = super::CBackend.run_in_vm(&cfg, &v, None, &job.id, false).unwrap_or_else(|e| panic!("{}", String::from(e)));
+    let run = super::CBackend.run_in_vm(&cfg, &v, None, &job.id, false).unwrap_or_else(|e| panic!("{}", String::from(crate::said::Said::from(e))));
     let program = run.out_dir.join("prog");
     assert_eq!(run_path(&program), "$ORIGIN/lib:$ORIGIN/../lib:/usr/lib");
     let o = Command::new(program).env_clear().output().unwrap();
@@ -466,7 +466,7 @@ fn every_build_system_finds_a_fetched_source_in_vm() {
                 ext_link: None,
                 rootfs: Path::new("/nonexistent").into(),
             };
-            let (archive, ..) = crate::worker::build_in_vm(&cfg, &v).unwrap_or_else(|e| panic!("{file} {target:?}: {e}"));
+            let (archive, ..) = crate::worker::build_in_vm(&cfg, &v).unwrap_or_else(|e| panic!("{file} {target:?}: {e:?}"));
             assert!(Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(&g.root).status().unwrap().success());
             let program = std::fs::read(g.root.join("prog")).unwrap();
             assert_eq!(program[4], if target.is_some() { 1 } else { 2 }, "{file} {target:?}: ELF class");

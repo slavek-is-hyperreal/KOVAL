@@ -1,5 +1,6 @@
 //! The cargo backend: the build logic that used to live in `worker.rs`.
 
+use crate::said::{said, Said};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -53,10 +54,10 @@ impl BuildBackend for RustBackend {
         effective_target(requested).map(str::to_string)
     }
 
-    fn root_image(&self, cfg: &Config) -> Result<Option<PathBuf>, String> {
+    fn root_image(&self, cfg: &Config) -> Result<Option<PathBuf>, Said> {
         // A server whose plugin builds Rust needs none, nor one without a VM.
         match cfg.rootfs.as_os_str().is_empty() && cfg.mode != crate::sandbox::Mode::HostUnsafeDev {
-            true => Err("Rust builds need a root filesystem: set KOVAL_FC_ROOTFS".to_string()),
+            true => Err(said!("Rust builds need a root filesystem: set KOVAL_FC_ROOTFS")),
             false => Ok(None),
         }
     }
@@ -107,12 +108,12 @@ impl BuildBackend for RustBackend {
         _file: &str,
         binary: Option<&str>,
         package: Option<&str>,
-    ) -> Result<Option<Detection>, String> {
+    ) -> Result<Option<Detection>, Said> {
         // A missing Cargo.toml is an error (not `None`); `backend::select` asks
         // this backend only when the file exists, and the failure text must stay.
         let cargo_toml_content = match read_project_file(&src.join("Cargo.toml"))? {
             Some(c) => c,
-            None => return Err("Cargo.toml not found in project repository root".to_string()),
+            None => return Err(said!("Cargo.toml not found in project repository root")),
         };
         let mode = detect_build_mode(&cargo_toml_content, binary, package)?;
         if let Some(name) = package {
@@ -128,7 +129,7 @@ impl BuildBackend for RustBackend {
     fn build(&self, req: &BuildRequest) -> Result<BuildOutput, BuildError> {
         let build_mode = match req.detection.rust_mode() {
             Some(m) => m,
-            None => return Err(BuildError::Internal("rust backend given a non-Rust detection".to_string())),
+            None => return Err(BuildError::Internal(said!("rust backend given a non-Rust detection"))),
         };
         let build_dir = req.src;
         let artifacts_dir = req.artifacts_dir;
@@ -141,9 +142,9 @@ impl BuildBackend for RustBackend {
             Ok(output) => {
                 let stderr_msg = String::from_utf8_lossy(&output.stderr);
                 let truncated_stderr = truncate_stderr(&stderr_msg);
-                return Err(BuildError::Failed(format!("Cargo compilation failed:\n{}", truncated_stderr)));
+                return Err(BuildError::Failed(said!("Cargo compilation failed:\n{truncated_stderr}", truncated_stderr)));
             }
-            Err(err) => return Err(BuildError::Failed(format!("Cargo system execution failed: {}", err))),
+            Err(err) => return Err(BuildError::Failed(said!("Cargo system execution failed: {err}", err))),
         }
 
         // Find binaries and compress into tar.gz
@@ -159,7 +160,7 @@ impl BuildBackend for RustBackend {
                 let mut binaries = Vec::new();
                 let dir_entries = match std::fs::read_dir(&release_dir) {
                     Ok(entries) => entries,
-                    Err(err) => return Err(BuildError::Failed(format!("Failed to read target/release/ directory: {}", err))),
+                    Err(err) => return Err(BuildError::Failed(said!("Failed to read target/release/ directory: {err}", err))),
                 };
 
                 for entry in dir_entries {
@@ -201,15 +202,15 @@ impl BuildBackend for RustBackend {
                 }
 
                 if binaries.is_empty() {
-                    return Err(BuildError::Failed(format!("Build succeeded but no executable binaries found in release directory: {}", release_dir.display())));
+                    return Err(BuildError::Failed(said!("Build succeeded but no executable binaries found in release directory: {path}", path = release_dir.display())));
                 }
 
                 // Compress workspace binaries using local tar utility
                 let archive_str = archive_path.to_str()
-                    .ok_or_else(|| BuildError::Internal("Invalid archive path: non-UTF8".to_string()))?
+                    .ok_or_else(|| BuildError::Internal(said!("Invalid archive path: non-UTF8")))?
                     .to_string();
                 let release_str = release_dir.to_str()
-                    .ok_or_else(|| BuildError::Internal("Invalid release dir: non-UTF8".to_string()))?
+                    .ok_or_else(|| BuildError::Internal(said!("Invalid release dir: non-UTF8")))?
                     .to_string();
 
                 let mut tar_args: Vec<String> = vec![
@@ -223,7 +224,7 @@ impl BuildBackend for RustBackend {
                 for bin in &binaries {
                     let name = bin.file_name()
                         .and_then(|s| s.to_str())
-                        .ok_or_else(|| BuildError::Internal("Invalid binary filename: non-UTF8".to_string()))?
+                        .ok_or_else(|| BuildError::Internal(said!("Invalid binary filename: non-UTF8")))?
                         .to_string();
                     tar_args.push(name);
                 }
@@ -233,7 +234,7 @@ impl BuildBackend for RustBackend {
 
                 match tar_status {
                     Ok(out) if out.status.success() => {}
-                    _ => return Err(BuildError::Failed("Failed to compress and package target compilation binaries".to_string())),
+                    _ => return Err(BuildError::Failed(said!("Failed to compress and package target compilation binaries"))),
                 }
             }
             BuildMode::SpecificBinary(name) | BuildMode::PackageBinary(_, name) | BuildMode::SinglePackage(name) => {
@@ -251,10 +252,7 @@ impl BuildBackend for RustBackend {
                 };
 
                 if !binary_path.exists() {
-                    return Err(BuildError::Failed(format!(
-                        "Cargo succeeded but binary not found at {}",
-                        binary_path.display()
-                    )));
+                    return Err(BuildError::Failed(said!("Cargo succeeded but binary not found at {path}", path = binary_path.display())));
                 }
 
                 let archive_s = archive_path.to_string_lossy().to_string();
@@ -269,7 +267,7 @@ impl BuildBackend for RustBackend {
 
                 match tar_status {
                     Ok(out) if out.status.success() => {}
-                    _ => return Err(BuildError::Failed("Failed to compress and package target compilation binary".to_string())),
+                    _ => return Err(BuildError::Failed(said!("Failed to compress and package target compilation binary"))),
                 }
             }
         }
@@ -316,19 +314,19 @@ pub fn detect_build_mode(
     cargo_toml_content: &str,
     binary: Option<&str>,
     package: Option<&str>,
-) -> Result<BuildMode, String> {
+) -> Result<BuildMode, Said> {
     if let (Some(bin_name), None) = (binary, package) {
         return Ok(BuildMode::SpecificBinary(bin_name.to_string()));
     }
 
     let value: toml::Value = toml::from_str(cargo_toml_content)
-        .map_err(|e| format!("Failed to parse Cargo.toml: {}", e))?;
+        .map_err(|e| said!("Failed to parse Cargo.toml: {why}", why = e))?;
 
     let is_workspace = value.get("workspace").is_some();
     let is_package = value.get("package").is_some();
 
     if !is_workspace && !is_package {
-        return Err("Cargo.toml has neither a [package] nor a root [workspace] section".to_string());
+        return Err(said!("Cargo.toml has neither a [package] nor a root [workspace] section"));
     }
     // A requested package is what gets built, whatever the root manifest is.
     if let Some(pkg) = package {
@@ -345,7 +343,7 @@ pub fn detect_build_mode(
         .get("package")
         .and_then(|p| p.get("name"))
         .and_then(|n| n.as_str())
-        .ok_or_else(|| "Missing name field under [package] in Cargo.toml".to_string())?;
+        .ok_or_else(|| said!("Missing name field under [package] in Cargo.toml"))?;
 
     let has_multiple_bins = value.get("bin").and_then(|b| b.as_array()).is_some_and(|b| !b.is_empty());
     if has_multiple_bins {
@@ -359,7 +357,7 @@ pub fn detect_build_mode(
 /// build and also in `POST /plan`, which runs no cargo. Cargo can build any
 /// package the lock holds. Without a readable lock nothing is refused here:
 /// cargo then decides.
-fn check_package(src: &Path, wanted: &str) -> Result<(), String> {
+fn check_package(src: &Path, wanted: &str) -> Result<(), Said> {
     let lock = read_project_file(&src.join("Cargo.lock")).ok().flatten();
     let Some(lock) = lock.and_then(|c| toml::from_str::<toml::Value>(&c).ok()) else { return Ok(()) };
     let Some(packages) = lock.get("package").and_then(|p| p.as_array()) else { return Ok(()) };
@@ -372,7 +370,7 @@ fn check_package(src: &Path, wanted: &str) -> Result<(), String> {
     own.sort();
     let more = if own.len() > 30 { ", ..." } else { "" };
     own.truncate(30);
-    Err(format!("package {wanted:?} is not in this project's Cargo.lock; the project's own packages are: {}{more}", own.join(", ")))
+    Err(said!("package {wanted} is not in this project's Cargo.lock; the project's own packages are: {own}{more}", wanted = format!("{:?}", wanted), own = own.join(", "), more))
 }
 
 pub fn prepare_cargo_args<'a>(
@@ -578,7 +576,7 @@ fn run_in_vm(
             request,
         },
     );
-    finish_vm_run(cfg, v, vm_id, with_swarog, run, "Cargo compilation")
+    finish_vm_run(cfg, v, vm_id, with_swarog, run, koval_lang::known!("Cargo compilation"))
 }
 
 #[cfg(test)]

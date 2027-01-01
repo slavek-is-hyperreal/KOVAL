@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use schema::scan::Origin;
 use serde::Serialize;
 
+use crate::said::{said, Said};
 use crate::swarog::{ScanResult, Violation};
 
 /// Start of the warning; `koval` leaves that warning out and says it in the
@@ -62,7 +63,7 @@ pub struct Hint {
     pub build_option: Option<String>,
     /// Why the plugin with SWARog is not used, with `swarog_plugin_stopped`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub plugin_stopped: Option<String>,
+    pub plugin_stopped: Option<Said>,
 }
 
 /// `image` is whether the build image has SWARog (`Err`: it could not be read);
@@ -161,51 +162,51 @@ pub fn hint(scans: &[ScanResult], image: Result<bool, ()>, pgo: bool, unread: bo
 
 impl Hint {
     /// The same when not the image lacks SWARog, but its plugin is not used.
-    pub fn because(mut self, stopped: Option<&str>) -> Hint {
+    pub fn because(mut self, stopped: Option<&Said>) -> Hint {
         if let Some(why) = stopped {
             for r in self.reasons.iter_mut().filter(|r| **r == "no_swarog_in_image") {
                 *r = "swarog_plugin_stopped";
-                self.plugin_stopped = Some(why.to_string());
+                self.plugin_stopped = Some(why.clone());
             }
         }
         self
     }
 
-    /// The English warning. `koval` says the same from the fields.
-    pub fn text(&self) -> String {
-        let mut t = String::from(PREFIX);
-        t.push_str(match self.verdict {
-            "can_help" => "SWARog can be switched on for this project to replace these instructions (by default a Rust project is only checked).",
-            "may_help" => "SWARog can be switched on for this project, but it may not remove all of these instructions.",
-            _ => "switching SWARog on would not help here.",
+    /// The warning. `koval` says the same from the fields.
+    pub fn text(&self) -> Said {
+        let mut t = Said::from(PREFIX);
+        t.push(match self.verdict {
+            "can_help" => said!("SWARog can be switched on for this project to replace these instructions (by default a Rust project is only checked)."),
+            "may_help" => said!("SWARog can be switched on for this project, but it may not remove all of these instructions."),
+            _ => said!("switching SWARog on would not help here."),
         });
         for reason in &self.reasons {
-            t.push('\n');
-            t.push_str(&match *reason {
-                "no_swarog_in_image" => "The server's Rust build image has no SWARog.".to_string(),
-                "swarog_plugin_stopped" => format!("This server cannot use SWARog now: {}.", self.plugin_stopped.as_deref().unwrap_or("?")),
-                "image_unreadable" => "The server could not tell whether its Rust build image has SWARog.".to_string(),
-                "no_replacement" => format!("SWARog has no replacement for: {}.", self.features_without_replacement.join(", ")),
-                "unknown_features" => "For some of the features it is not known whether SWARog replaces them.".to_string(),
-                "opt_in" => format!("Some need an opt-in that changes what the program does: {} (see docs/koval-toml.md).", self.opt_ins.join(", ")),
-                "precompiled_std" => "Some are in the precompiled part of the standard library, which SWARog does not reach.".to_string(),
-                "std_32_bit" => "On a CPU without CMOV or SSE2 the precompiled standard library may hold such instructions too, which SWARog does not reach.".to_string(),
-                "not_all_listed" => "There are more places than were examined, so where all of them come from is unknown.".to_string(),
-                "not_fully_checked" => "Part of the result could not be checked, and SWARog does not change that.".to_string(),
-                "outside_rust_code" => "Some are not in Rust functions (C or assembly built with the project, or a #[no_mangle] function): SWARog may not reach them.".to_string(),
-                _ => "Some are in code without function names, so where they come from is unknown.".to_string(),
+            t.push("\n");
+            t.push(match *reason {
+                "no_swarog_in_image" => said!("The server's Rust build image has no SWARog."),
+                "swarog_plugin_stopped" => said!("This server cannot use SWARog now: {why}.", why = self.plugin_stopped.clone().unwrap_or_else(|| "?".into())),
+                "image_unreadable" => said!("The server could not tell whether its Rust build image has SWARog."),
+                "no_replacement" => said!("SWARog has no replacement for: {features}.", features = self.features_without_replacement.join(", ")),
+                "unknown_features" => said!("For some of the features it is not known whether SWARog replaces them."),
+                "opt_in" => said!("Some need an opt-in that changes what the program does: {opt_ins} (see docs/koval-toml.md).", opt_ins = self.opt_ins.join(", ")),
+                "precompiled_std" => said!("Some are in the precompiled part of the standard library, which SWARog does not reach."),
+                "std_32_bit" => said!("On a CPU without CMOV or SSE2 the precompiled standard library may hold such instructions too, which SWARog does not reach."),
+                "not_all_listed" => said!("There are more places than were examined, so where all of them come from is unknown."),
+                "not_fully_checked" => said!("Part of the result could not be checked, and SWARog does not change that."),
+                "outside_rust_code" => said!("Some are not in Rust functions (C or assembly built with the project, or a #[no_mangle] function): SWARog may not reach them."),
+                _ => said!("Some are in code without function names, so where they come from is unknown."),
             });
         }
         if let Some(toml) = &self.koval_toml {
-            t.push_str("\nSWARog does not reach prebuilt objects. In .S files it replaces only ordinary instructions and SSE3 to SSE4.2, in inline assembly only blocks of one such instruction, if the build image is new enough.\nIn koval.toml (change the [swarog] table if the project has one):\n");
-            t.push_str(toml);
+            t.push(said!("\nSWARog does not reach prebuilt objects. In .S files it replaces only ordinary instructions and SSE3 to SSE4.2, in inline assembly only blocks of one such instruction, if the build image is new enough.\nIn koval.toml (change the [swarog] table if the project has one):\n"));
+            t.push(toml.as_str());
             if let Some(option) = &self.build_option {
-                t.push_str(&format!("\nOr for one build: koval build <project> {option}"));
+                t.push(said!("\nOr for one build: koval build <project> {option}", option));
             }
-            t.push_str(if toml.contains("on_violation") {
-                "\nWhat remains outside the target stays a warning; if SWARog refuses an instruction, the build fails (KV-B0003) and you can take these lines out again."
+            t.push(if toml.contains("on_violation") {
+                said!("\nWhat remains outside the target stays a warning; if SWARog refuses an instruction, the build fails (KV-B0003) and you can take these lines out again.")
             } else {
-                "\nIf instructions outside the target remain after that, the job fails (KV-B0002)."
+                said!("\nIf instructions outside the target remain after that, the job fails (KV-B0002).")
             });
         }
         t
@@ -257,7 +258,7 @@ mod tests {
         apply_request(&mut p, &request).unwrap();
         assert_eq!((p.enable, p.on_violation), (Enable::Auto, OnViolation::Error));
         let t = h.text();
-        assert!(t.starts_with(PREFIX) && t.contains("\n[swarog]\nenable = \"auto\"\n") && t.contains("--swarog auto"), "{t}");
+        assert!(t.starts_with(PREFIX) && t.contains("\n[swarog]\nenable = \"auto\"\n") && t.contains("--swarog auto"), "{t:?}");
     }
 
     /// A plugin that is off is the reason then, and not the image.
@@ -265,12 +266,13 @@ mod tests {
     fn a_plugin_that_is_not_used_is_named() {
         let h = |image| hint(&found(&[(Some(RUST), "avx2")]), image, false, false).unwrap();
         let why = "the plugin swarog 0.1.0 is blocked on this server";
-        let stopped = h(Ok(false)).because(Some(why));
+        let said = Said::from(why);
+        let stopped = h(Ok(false)).because(Some(&said));
         assert_eq!((stopped.verdict, stopped.reasons.as_slice(), stopped.plugin_stopped.as_deref()), ("cannot_help", ["swarog_plugin_stopped"].as_slice(), Some(why)));
-        assert!(stopped.text().contains(why) && !stopped.text().contains("build image has no SWARog"), "{}", stopped.text());
+        assert!(stopped.text().contains(why) && !stopped.text().contains("build image has no SWARog"), "{:?}", stopped.text());
         let lacking = h(Ok(false)).because(None);
         assert_eq!((lacking.reasons.as_slice(), serde_json::to_value(&lacking).unwrap().get("plugin_stopped")), (["no_swarog_in_image"].as_slice(), None));
-        assert_eq!(h(Ok(true)).because(Some(why)).plugin_stopped, None);
+        assert_eq!(h(Ok(true)).because(Some(&said)).plugin_stopped, None);
     }
 
     #[test]
@@ -331,7 +333,7 @@ mod tests {
         for other in [Some("asm_kernel"), None] {
             let h = of(&[(Some(RUST), "avx2"), (other, "avx2")]);
             assert_eq!((h.verdict, h.koval_toml.as_deref(), &h.build_option), ("may_help", warn, &None), "{h:?}");
-            assert!(h.text().contains("KV-B0003"), "{}", h.text());
+            assert!(h.text().contains("KV-B0003"), "{:?}", h.text());
         }
         let s = found(&[(Some(RUST), "avx2")]);
         let h = hint(&s, Ok(true), false, true).unwrap();

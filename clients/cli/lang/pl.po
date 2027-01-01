@@ -658,6 +658,10 @@ msgstr "{path} już istnieje"
 msgid "Pass --force to replace it, or choose another --output."
 msgstr "Dodaj --force, żeby zastąpić, albo wybierz inny --output."
 
+#: clients/cli/src/download.rs clients/cli/src/main.rs
+msgid "build failed"
+msgstr "budowanie się nie powiodło"
+
 #: clients/cli/src/download.rs
 msgid "job {job} failed, there is nothing to download: {why}"
 msgstr "zlecenie {job} się nie udało, nie ma czego pobrać: {why}"

@@ -138,7 +138,7 @@ pub async fn make_handler(
         .and_then(|()| if project.starts_with("https://") { Ok(()) } else { Err("The project is an https:// address") })
         .map_err(String::from)
         .and_then(|()| crate::source::check_request(&project).map_err(|e| e.to_string()))
-        .and_then(|()| crate::worker::validate_git_ref(&git_ref));
+        .and_then(|()| crate::worker::validate_git_ref(&git_ref).map_err(String::from));
     if let Err(e) = checked {
         return crate::apierr::err(StatusCode::BAD_REQUEST, e);
     }
@@ -193,7 +193,7 @@ pub async fn withdraw_handler(State(state): State<AppState>, Extension(caller): 
     };
     eprintln!("install code {id}: withdrawn");
     if let Some(job) = job {
-        const WHY: &str = "KV-C0001: cancelled: the install pass that asked for it was withdrawn";
+        const WHY: &str = koval_lang::known!("KV-C0001: cancelled: the install pass that asked for it was withdrawn");
         let now = crate::clock::now_stored();
         let stopped = db::cancel_queued_job(&conn, &job, &now, WHY).and_then(|queued| {
             if queued || db::get_job_status(&conn, &job)?.is_none_or(|s| s.status != "building") {

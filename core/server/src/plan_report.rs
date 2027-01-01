@@ -225,14 +225,14 @@ fn swarog_section(swarog: Option<&crate::swarog::Plan>, job_type: &str, scan_ima
         // `auto` never rebuilds a PGO job.
         let how = if job_type == "standard" { "[swarog] enable = \"auto\" in koval.toml or --swarog auto" } else { "[swarog] enable = true in koval.toml" };
         let can = match scan_image {
-            _ if matches!(p.origin, PassOrigin::Stopped(_)) => p.can_apply().err().unwrap_or_default(),
+            _ if matches!(p.origin, PassOrigin::Stopped(_)) => p.can_apply().err().unwrap_or_default().into(),
             Some(true) => format!("{how} switches SWARog on"),
             Some(false) => "this server has no SWARog for this build".to_string(),
             None => "whether the build image has SWARog could not be read".to_string(),
         };
         ("no", format!("enable = \"scan\": the binaries are only scanned; {can}"))
     } else if let Err(e) = p.can_apply() {
-        ("no", format!("enable = \"auto\" cannot rebuild with SWARog here: {e}"))
+        ("no", format!("enable = \"auto\" cannot rebuild with SWARog here: {}", &*e))
     } else if job_type != "standard" {
         ("no", "PGO jobs are not rebuilt with SWARog under enable = \"auto\"".to_string())
     } else {
@@ -330,7 +330,7 @@ fn certain_failures(plan: &planning::Plan, build_dir: &Path) -> Vec<String> {
     } else {
         crate::fetch::check_lockfile(build_dir).err()
     };
-    found.map(|e| format!("the build would fail: {e}")).into_iter().collect()
+    found.map(|e| format!("the build would fail: {}", &*e)).into_iter().collect()
 }
 
 /// The answer of the plan endpoint for the checkout in `build_dir`.

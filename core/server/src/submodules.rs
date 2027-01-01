@@ -15,6 +15,7 @@
 //!
 //! Errors carry `KV-B0005` (refused) or `KV-B0006` (depth).
 
+use crate::said::{said, Said};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -67,23 +68,20 @@ struct RawFile {
 
 /// Parses `[source]`. Defaults: `submodules = false`, `submodule_depth = 1`.
 /// A depth above `max` is `KV-B0006`.
-pub fn parse_source_cfg(raw_toml: &str, max: u32) -> Result<SourceCfg, String> {
-    let f: RawFile = toml::from_str(raw_toml).map_err(|e| format!("koval.toml [source]: {}", e.message()))?;
+pub fn parse_source_cfg(raw_toml: &str, max: u32) -> Result<SourceCfg, Said> {
+    let f: RawFile = toml::from_str(raw_toml).map_err(|e| said!("koval.toml [source]: {why}", why = e.message()))?;
     let t = f.source.unwrap_or_default();
     let submodules = t.submodules.unwrap_or(false);
     let depth = match t.submodule_depth {
         None => 1,
         Some(d) if d >= 1 && d <= i64::from(ABSOLUTE_MAX_DEPTH) => d as u32,
-        Some(d) => return Err(format!("koval.toml [source] submodule_depth: expected 1 to {}, not {}", ABSOLUTE_MAX_DEPTH, d)),
+        Some(d) => return Err(said!("koval.toml [source] submodule_depth: expected 1 to {absolute_max_depth}, not {d}", absolute_max_depth = ABSOLUTE_MAX_DEPTH, d)),
     };
     if !submodules && t.submodule_depth.is_some() {
-        return Err("koval.toml [source]: submodule_depth needs submodules = true".to_string());
+        return Err(said!("koval.toml [source]: submodule_depth needs submodules = true"));
     }
     if submodules && depth > max {
-        return Err(format!(
-            "{}: koval.toml [source] submodule_depth = {} exceeds the limit of this server (KOVAL_MAX_SUBMODULE_DEPTH = {})",
-            CODE_DEPTH, depth, max
-        ));
+        return Err(said!("{code}: koval.toml [source] submodule_depth = {depth} exceeds the limit of this server (KOVAL_MAX_SUBMODULE_DEPTH = {max})", code = CODE_DEPTH, depth, max));
     }
     Ok(SourceCfg { submodules, depth })
 }
@@ -114,55 +112,55 @@ pub fn cache_string(subs: &[SubmoduleInfo]) -> String {
 
 /// The same rule as project URLs (https only), plus: no credentials, no
 /// whitespace or control characters, no `::` (remote helpers), and a host.
-pub fn validate_url(url: &str) -> Result<(), String> {
+pub fn validate_url(url: &str) -> Result<(), Said> {
     crate::worker::validate_project_url(url)?;
     if url.starts_with('-') || url.len() > 2048 {
-        return Err("invalid URL".to_string());
+        return Err(said!("invalid URL"));
     }
     if url.contains("::") {
-        return Err("URL contains '::'".to_string());
+        return Err(said!("URL contains '::'"));
     }
     let rest = &url[8..];
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() {
-        return Err("URL has no host".to_string());
+        return Err(said!("URL has no host"));
     }
     if authority.contains('@') {
-        return Err("URL contains credentials".to_string());
+        return Err(said!("URL contains credentials"));
     }
     Ok(())
 }
 
 /// A relative path of normal components only.
-pub fn validate_path(path: &str) -> Result<(), String> {
+pub fn validate_path(path: &str) -> Result<(), Said> {
     if path.is_empty() || path.len() > 1024 {
-        return Err("empty or too long path".to_string());
+        return Err(said!("empty or too long path"));
     }
     if path.starts_with('-') {
-        return Err("path starts with '-'".to_string());
+        return Err(said!("path starts with '-'"));
     }
     if path.starts_with('/') || path.contains('\\') || path.chars().any(|c| c.is_control()) {
-        return Err("absolute path, backslash or control character".to_string());
+        return Err(said!("absolute path, backslash or control character"));
     }
     for comp in path.split('/') {
         if comp.is_empty() || comp == "." || comp == ".." {
-            return Err(format!("path component {:?} is not allowed", comp));
+            return Err(said!("path component {comp} is not allowed", comp = format!("{:?}", comp)));
         }
         let t = comp.trim_end_matches([' ', '.']).to_ascii_lowercase();
         if t == ".git" || t == "git~1" || comp.starts_with("-") {
-            return Err(format!("path component {:?} is not allowed", comp));
+            return Err(said!("path component {comp} is not allowed", comp = format!("{:?}", comp)));
         }
         // Windows drive letters and the like have no meaning on Linux, but
         // refuse them rather than reason about them.
         if comp.contains(':') {
-            return Err(format!("path component {:?} is not allowed", comp));
+            return Err(said!("path component {comp} is not allowed", comp = format!("{:?}", comp)));
         }
     }
     Ok(())
 }
 
-fn refused(what: String) -> String {
-    format!("{}: submodule refused: {}", CODE_REFUSED, what)
+fn refused(what: impl Into<Said>) -> Said {
+    said!("{code}: submodule refused: {what}", code = CODE_REFUSED, what = what.into())
 }
 
 // ---------------------------------------------------------------------------
@@ -184,7 +182,7 @@ struct GmSection {
 }
 
 /// Parses the output of `git config -z --list` of a `.gitmodules` file.
-fn parse_config_list(out: &str) -> Result<Vec<(String, GmSection)>, String> {
+fn parse_config_list(out: &str) -> Result<Vec<(String, GmSection)>, Said> {
     let mut names: Vec<String> = Vec::new();
     let mut map: HashMap<String, GmSection> = HashMap::new();
     for rec in out.split('\0').filter(|r| !r.is_empty()) {
@@ -203,7 +201,7 @@ fn parse_config_list(out: &str) -> Result<Vec<(String, GmSection)>, String> {
         };
         // A repeated key: refuse rather than guess which one git would use.
         if slot.is_some() {
-            return Err(refused(format!(".gitmodules sets {} twice for {:?}", var, name)));
+            return Err(refused(said!(".gitmodules sets {var} twice for {name}", var, name = format!("{:?}", name))));
         }
         *slot = Some(value.to_string());
     }
@@ -219,10 +217,10 @@ struct Git<'a> {
 /// Reads and validates the submodules of the checked-out repository in
 /// `dir`: every `.gitmodules` entry is validated (even without a gitlink),
 /// then paired with the gitlinks of `HEAD`.
-fn read_entries(git: &Git, dir: &Path) -> Result<Vec<Entry>, String> {
+fn read_entries(git: &Git, dir: &Path) -> Result<Vec<Entry>, Said> {
     let ls = git.git.run(dir, &["ls-tree", "-r", "-z", "--full-tree", "HEAD"])?;
     if !ls.status.success() || ls.stdout.len() > MAX_LISTING_BYTES {
-        return Err(refused("cannot list the tree".to_string()));
+        return Err(refused(said!("cannot list the tree")));
     }
     let mut links: Vec<(String, String)> = Vec::new();
     for rec in String::from_utf8_lossy(&ls.stdout).split('\0').filter(|r| !r.is_empty()) {
@@ -239,35 +237,35 @@ fn read_entries(git: &Git, dir: &Path) -> Result<Vec<Entry>, String> {
         if links.is_empty() {
             return Ok(Vec::new());
         }
-        return Err(refused(format!("{:?} is a submodule but there is no .gitmodules", links[0].0)));
+        return Err(refused(said!("{links} is a submodule but there is no .gitmodules", links = format!("{:?}", links[0].0))));
     }
     let o = git.git.run(dir, &["config", "-f", ".gitmodules", "-z", "--list"])?;
     if !o.status.success() || o.stdout.len() > MAX_LISTING_BYTES {
-        return Err(refused(".gitmodules cannot be parsed".to_string()));
+        return Err(refused(said!(".gitmodules cannot be parsed")));
     }
     let sections = parse_config_list(&String::from_utf8_lossy(&o.stdout))?;
     let mut by_path: HashMap<String, String> = HashMap::new();
     for (name, s) in &sections {
-        let path = s.path.clone().ok_or_else(|| refused(format!(".gitmodules entry {:?} has no path", name)))?;
-        let url = s.url.clone().ok_or_else(|| refused(format!(".gitmodules entry {:?} has no url", name)))?;
-        validate_path(&path).map_err(|e| refused(format!("{:?}: path {:?}: {}", name, path, e)))?;
-        (git.opts.check_url)(&url).map_err(|e| refused(format!("{:?}: its address is not shown, because it may hold a password: {}", name, e)))?;
+        let path = s.path.clone().ok_or_else(|| refused(said!(".gitmodules entry {name} has no path", name = format!("{:?}", name))))?;
+        let url = s.url.clone().ok_or_else(|| refused(said!(".gitmodules entry {name} has no url", name = format!("{:?}", name))))?;
+        validate_path(&path).map_err(|e| refused(said!("{name}: path {path}: {why}", name = format!("{:?}", name), path = format!("{:?}", path), why = e)))?;
+        (git.opts.check_url)(&url).map_err(|e| refused(said!("{name}: its address is not shown, because it may hold a password: {why}", name = format!("{:?}", name), why = e)))?;
         if let Some(u) = &s.update {
             if u != "checkout" {
-                return Err(refused(format!("{:?}: update = {:?} (only the default checkout is allowed)", name, u)));
+                return Err(refused(said!("{name}: update = {u} (only the default checkout is allowed)", name = format!("{:?}", name), u = format!("{:?}", u))));
             }
         }
         if by_path.insert(path.clone(), url).is_some() {
-            return Err(refused(format!("two .gitmodules entries use the path {:?}", path)));
+            return Err(refused(said!("two .gitmodules entries use the path {path}", path = format!("{:?}", path))));
         }
     }
     let mut out = Vec::new();
     for (path, commit) in links {
-        validate_path(&path).map_err(|e| refused(format!("path {:?}: {}", path, e)))?;
+        validate_path(&path).map_err(|e| refused(said!("path {path}: {why}", path = format!("{:?}", path), why = e)))?;
         if !(commit.len() == 40 || commit.len() == 64) || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(refused(format!("{:?}: unexpected commit id", path)));
+            return Err(refused(said!("{path}: unexpected commit id", path = format!("{:?}", path))));
         }
-        let url = by_path.remove(&path).ok_or_else(|| refused(format!("{:?} is a submodule but .gitmodules has no entry for it", path)))?;
+        let url = by_path.remove(&path).ok_or_else(|| refused(said!("{path} is a submodule but .gitmodules has no entry for it", path = format!("{:?}", path))))?;
         out.push(Entry { path, url, commit });
     }
     Ok(out)
@@ -275,18 +273,18 @@ fn read_entries(git: &Git, dir: &Path) -> Result<Vec<Entry>, String> {
 
 /// No parent of `rel` below `root` may be a symbolic link, and the target
 /// must not exist or be an empty directory.
-fn check_destination(root: &Path, rel: &str) -> Result<(), String> {
+fn check_destination(root: &Path, rel: &str) -> Result<(), Said> {
     let mut cur = root.to_path_buf();
     let comps: Vec<&str> = rel.split('/').collect();
     for (i, c) in comps.iter().enumerate() {
         cur.push(c);
         match std::fs::symlink_metadata(&cur) {
-            Ok(m) if m.file_type().is_symlink() => return Err(refused(format!("{:?}: {:?} is a symbolic link", rel, c))),
-            Ok(m) if !m.is_dir() => return Err(refused(format!("{:?}: {:?} is not a directory", rel, c))),
+            Ok(m) if m.file_type().is_symlink() => return Err(refused(said!("{rel}: {c} is a symbolic link", rel = format!("{:?}", rel), c = format!("{:?}", c)))),
+            Ok(m) if !m.is_dir() => return Err(refused(said!("{rel}: {c} is not a directory", rel = format!("{:?}", rel), c = format!("{:?}", c)))),
             Ok(_) if i + 1 == comps.len() => {
                 let empty = std::fs::read_dir(&cur).map(|mut d| d.next().is_none()).unwrap_or(false);
                 if !empty {
-                    return Err(refused(format!("{:?} exists and is not empty", rel)));
+                    return Err(refused(said!("{rel} exists and is not empty", rel = format!("{:?}", rel))));
                 }
             }
             Ok(_) => {}
@@ -298,7 +296,7 @@ fn check_destination(root: &Path, rel: &str) -> Result<(), String> {
 
 /// Test and production knobs of the fetch.
 pub struct Opts {
-    pub check_url: fn(&str) -> Result<(), String>,
+    pub check_url: fn(&str) -> Result<(), Said>,
     /// Allow the `file` transport (tests with local repositories only).
     pub allow_file: bool,
 }
@@ -313,7 +311,7 @@ impl Opts {
 /// (parents before their children). `timeout_secs` is the time for the whole
 /// source, what the fetch of the project took included. `cfg.submodules == false` returns an
 /// empty list without looking at `.gitmodules`.
-pub fn fetch_submodules(root: &Path, cfg: &SourceCfg, timeout_secs: u64, opts: &Opts) -> Result<Vec<SubmoduleInfo>, String> {
+pub fn fetch_submodules(root: &Path, cfg: &SourceCfg, timeout_secs: u64, opts: &Opts) -> Result<Vec<SubmoduleInfo>, Said> {
     let mut out = Vec::new();
     if !cfg.submodules {
         return Ok(out);
@@ -328,19 +326,19 @@ pub fn fetch_submodules(root: &Path, cfg: &SourceCfg, timeout_secs: u64, opts: &
 /// Why a commit was not fetched.
 pub enum CommitError {
     /// A limit or a cancel: ends the job, the message is complete.
-    Stop(String),
+    Stop(Said),
     /// About this repository.
-    Refused(String),
+    Refused(Said),
 }
 
 /// Fetches exactly `commit` of `url` into the empty directory `dest` and checks
 /// it out. `local`: a test's repository on this disk.
 pub fn fetch_commit(git: &crate::hostgit::Git, dest: &Path, url: &str, commit: &str, local: bool) -> Result<(), CommitError> {
     use CommitError::{Refused, Stop};
-    let fail = |what: &str| Refused(format!("{what} {commit} of {url}"));
-    let ok = |args: &[&str]| git.write(dest, args).map(|o| o.status.success()).map_err(Stop);
+    let fail = |what: Said| Refused(said!("{what} {commit} of {url}", what, commit, url));
+    let ok = |args: &[&str]| git.write(dest, args).map(|o| o.status.success()).map_err(|e| Stop(e.into()));
     if !ok(&crate::hostgit::INIT)? {
-        return Err(fail("cannot initialise a repository for"));
+        return Err(fail(said!("cannot initialise a repository for")));
     }
     // The same resolved and checked addresses as for the project.
     let options = if local {
@@ -348,16 +346,16 @@ pub fn fetch_commit(git: &crate::hostgit::Git, dest: &Path, url: &str, commit: &
     } else {
         crate::source::git_options(url).map_err(|d| match d {
             crate::source::Denied::Refused(why) => Refused(why),
-            crate::source::Denied::Unresolved => fail("cannot fetch commit"),
+            crate::source::Denied::Unresolved => fail(said!("cannot fetch commit")),
         })?
     };
     // A redirect or a limit ends the job at once; what else git refuses is `false`.
     let fetch = |args: &[&str]| -> Result<bool, CommitError> {
         let mut all: Vec<&str> = options.iter().map(String::as_str).collect();
         all.extend_from_slice(args);
-        let o = git.write(dest, &all).map_err(Stop)?;
+        let o = git.write(dest, &all).map_err(|e| Stop(e.into()))?;
         if !o.status.success() && crate::source::is_redirect(&o.stderr) {
-            return Err(Refused(crate::source::REDIRECTS.to_string()));
+            return Err(Refused(Said::stored(crate::source::REDIRECTS)));
         }
         Ok(o.status.success())
     };
@@ -365,48 +363,42 @@ pub fn fetch_commit(git: &crate::hostgit::Git, dest: &Path, url: &str, commit: &
     // by id gets one full fetch of its branches instead.
     let shallow = fetch(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, commit])?;
     if !shallow && !fetch(&["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--", url])? {
-        return Err(fail("cannot fetch commit"));
+        return Err(fail(said!("cannot fetch commit")));
     }
     let spec = format!("{commit}^{{commit}}");
-    if !git.run(dest, &["cat-file", "-e", &spec]).map_err(Stop)?.status.success() {
-        return Err(fail("the repository does not contain commit"));
+    if !git.run(dest, &["cat-file", "-e", &spec]).map_err(|e| Stop(e.into()))?.status.success() {
+        return Err(fail(said!("the repository does not contain commit")));
     }
     if !ok(&["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", commit])? {
-        return Err(fail("cannot check out"));
+        return Err(fail(said!("cannot check out")));
     }
-    let head = git.run(dest, &["rev-parse", "--verify", "HEAD^{commit}"]).map_err(Stop)?;
+    let head = git.run(dest, &["rev-parse", "--verify", "HEAD^{commit}"]).map_err(|e| Stop(e.into()))?;
     if String::from_utf8_lossy(&head.stdout).trim() != commit {
-        return Err(fail("checked-out commit differs from"));
+        return Err(fail(said!("checked-out commit differs from")));
     }
     Ok(())
 }
 
-fn walk(git: &Git, root: &Path, dir: &Path, prefix: &str, level: u32, max: u32, out: &mut Vec<SubmoduleInfo>) -> Result<(), String> {
+fn walk(git: &Git, root: &Path, dir: &Path, prefix: &str, level: u32, max: u32, out: &mut Vec<SubmoduleInfo>) -> Result<(), Said> {
     let entries = read_entries(git, dir)?;
     if entries.is_empty() {
         return Ok(());
     }
     if level > max {
-        return Err(format!(
-            "{}: {} contains submodules at nesting level {}, deeper than submodule_depth = {}",
-            CODE_DEPTH,
-            if prefix.is_empty() { "the project".to_string() } else { format!("submodule {:?}", prefix) },
-            level,
-            max
-        ));
+        return Err(said!("{code}: {who} contains submodules at nesting level {level}, deeper than submodule_depth = {max}", code = CODE_DEPTH, who = if prefix.is_empty() { said!("the project") } else { said!("submodule {name}", name = format!("{prefix:?}")) }, level, max));
     }
     for e in entries {
         let full = if prefix.is_empty() { e.path.clone() } else { format!("{}/{}", prefix, e.path) };
         if out.len() >= MAX_SUBMODULES {
-            return Err(refused(format!("more than {} submodules", MAX_SUBMODULES)));
+            return Err(refused(said!("more than {max_submodules} submodules", max_submodules = MAX_SUBMODULES)));
         }
-        (git.opts.check_url)(&e.url).map_err(|err| refused(format!("{:?}: {}", full, err)))?;
+        (git.opts.check_url)(&e.url).map_err(|err| refused(said!("{full}: {err}", full = format!("{:?}", full), err)))?;
         check_destination(root, &full)?;
         let dest = root.join(&full);
-        std::fs::create_dir_all(&dest).map_err(|err| refused(format!("{:?}: {}", full, err)))?;
+        std::fs::create_dir_all(&dest).map_err(|err| refused(said!("{full}: {err}", full = format!("{:?}", full), err)))?;
         fetch_commit(&git.git, &dest, &e.url, &e.commit, git.opts.allow_file).map_err(|err| match err {
             CommitError::Stop(message) => message,
-            CommitError::Refused(why) => refused(format!("{:?}: {}", full, why)),
+            CommitError::Refused(why) => refused(said!("{full}: {why}", full = format!("{:?}", full), why)),
         })?;
         out.push(SubmoduleInfo { path: full.clone(), url: e.url.clone(), commit: e.commit.clone(), level });
         walk(git, root, &dest, &full, level + 1, max, out)?;
@@ -457,7 +449,7 @@ mod tests {
         format!("file://{}", d.to_string_lossy())
     }
 
-    fn allow_local(u: &str) -> Result<(), String> {
+    fn allow_local(u: &str) -> Result<(), Said> {
         if u.starts_with("file://") {
             Ok(())
         } else {
@@ -500,7 +492,7 @@ mod tests {
         assert_eq!(parse_source_cfg("[source]\nsubmodules = true\n", 3).unwrap(), SourceCfg { submodules: true, depth: 1 });
         assert_eq!(parse_source_cfg("[source]\nsubmodules = true\nsubmodule_depth = 3\n", 3).unwrap().depth, 3);
         let e = parse_source_cfg("[source]\nsubmodules = true\nsubmodule_depth = 4\n", 3).unwrap_err();
-        assert!(e.starts_with(CODE_DEPTH), "{}", e);
+        assert!(e.starts_with(CODE_DEPTH), "{:?}", e);
         assert!(parse_source_cfg("[source]\nsubmodules = true\nsubmodule_depth = 4\n", 4).is_ok());
         for bad in [
             "[source]\nsubmodules = \"yes\"\n",
@@ -614,8 +606,8 @@ mod tests {
         let p = chain(&root);
         let w = checkout_parent(&root, &p);
         let e = fetch_submodules(&w, &cfg(1), 120, &lenient()).unwrap_err();
-        assert!(e.starts_with(CODE_DEPTH), "{}", e);
-        assert!(e.contains("level 2"), "{}", e);
+        assert!(e.starts_with(CODE_DEPTH), "{:?}", e);
+        assert!(e.contains("level 2"), "{:?}", e);
         std::fs::remove_dir_all(&root).ok();
 
         let root = tmp("nest2");
@@ -635,7 +627,7 @@ mod tests {
         let p = parent_with(&root, &format!("[submodule \"lib\"]\n\tpath = lib\n\turl = {}\n", url_of(&lib)), &[("lib", &c)]);
         let w = checkout_parent(&root, &p);
         let e = fetch_submodules(&w, &cfg(1), 60, &Opts::production()).unwrap_err();
-        assert!(e.starts_with(CODE_REFUSED), "{}", e);
+        assert!(e.starts_with(CODE_REFUSED), "{:?}", e);
         assert!(!w.join("lib/a.txt").exists());
         std::fs::remove_dir_all(&root).ok();
     }
@@ -657,7 +649,7 @@ mod tests {
         // nothing was created outside the checkout or under suspicious names
         assert!(!root.join("evil").exists());
         std::fs::remove_dir_all(&root).ok();
-        e
+        e.into()
     }
 
     #[test]
@@ -745,7 +737,7 @@ mod tests {
         std::fs::remove_dir_all(w.join("link")).unwrap();
         std::os::unix::fs::symlink(&outside, w.join("link")).unwrap();
         let e = fetch_submodules(&w, &cfg(1), 60, &lenient()).unwrap_err();
-        assert!(e.starts_with(CODE_REFUSED) && e.contains("symbolic link"), "{}", e);
+        assert!(e.starts_with(CODE_REFUSED) && e.contains("symbolic link"), "{:?}", e);
         assert!(std::fs::read_dir(&outside).unwrap().next().is_none(), "something was written through the symlink");
         std::fs::remove_dir_all(&root).ok();
     }
@@ -758,7 +750,7 @@ mod tests {
         let p = parent_with(&root, &format!("[submodule \"lib\"]\n\tpath = lib\n\turl = {}\n", url_of(&lib)), &[("lib", SHA)]);
         let w = checkout_parent(&root, &p);
         let e = fetch_submodules(&w, &cfg(1), 60, &lenient()).unwrap_err();
-        assert!(e.starts_with(CODE_REFUSED) && e.contains(SHA), "{}", e);
+        assert!(e.starts_with(CODE_REFUSED) && e.contains(SHA), "{:?}", e);
         std::fs::remove_dir_all(&root).ok();
     }
 }

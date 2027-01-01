@@ -77,7 +77,7 @@ pub enum Question {
 /// Why a question has no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
-    pub message: String,
+    pub message: crate::said::Said,
     /// The reader itself did not finish (time, memory, answer too large). The
     /// files were not checked; `false`: they were, and refused.
     pub broken: bool,
@@ -89,15 +89,21 @@ impl std::fmt::Display for Failure {
     }
 }
 
+impl From<Failure> for crate::said::Said {
+    fn from(f: Failure) -> crate::said::Said {
+        f.message
+    }
+}
+
 impl From<Failure> for String {
     fn from(f: Failure) -> String {
-        f.message
+        f.message.into()
     }
 }
 
 impl Failure {
     fn broken(why: String) -> Failure {
-        Failure { message: format!("the returned files could not be checked: {why}"), broken: true }
+        Failure { message: crate::tool_words::broken(&why), broken: true }
     }
 }
 
@@ -130,7 +136,7 @@ pub fn ask<T: DeserializeOwned>(dir: &Path, question: &Question) -> Result<T, Fa
         let args = [OUTPUTS.to_string(), dir.to_string_lossy().to_string(), text];
         run_child(&child_command(&args, Memory::Data), TOTAL_TIMEOUT, MAX_ANSWER)
     };
-    answered.map_err(Failure::broken)?.map_err(|message| Failure { message, broken: false })
+    answered.map_err(Failure::broken)?.map_err(|e| Failure { message: crate::tool_words::said(&e), broken: false })
 }
 
 /// `server __isa-guard <file> <flag,flag,...>`: prints the proof as JSON.
@@ -181,7 +187,7 @@ pub fn judge_main(args: &[String]) -> i32 {
     let scans = match crate::swarog::scan_dir(Path::new(dir), &flags) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("{}", e);
+            eprintln!("{}", &*e);
             return 1;
         }
     };
@@ -316,7 +322,7 @@ pub struct Judged {
     pub remaining: Vec<ScanResult>,
     pub guarded: Vec<GuardedFile>,
     pub unproven: Vec<UnprovenFile>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<crate::said::Said>,
 }
 
 fn total(c: &Counts) -> u64 {
@@ -358,6 +364,15 @@ fn not_proven(r: &ScanResult, code: &str, why: &str) -> (ScanResult, UnprovenFil
     (out, u)
 }
 
+/// A finding of the analysis: `wrong_feature_test in f: runs ...`.
+fn finding(file: &str, text: &str) -> crate::said::Said {
+    let of = |f: &str| f.split_once(": ").map(|(place, what)| (place.to_string(), crate::tool_words::said(what)));
+    match of(text).filter(|(place, what)| place.contains(" in ") && what.line().is_some()) {
+        Some((place, what)) => crate::said::Said::from(format!("{file}: {place}: ")) + &what,
+        None => format!("{file}: {text}").into(),
+    }
+}
+
 /// Proves what it can in the files of `scans` (found in `dir`) that have
 /// instructions outside the target.
 pub fn judge(scans: &[ScanResult], dir: &Path, flags: &[String], prover: &Prover) -> Judged {
@@ -394,7 +409,7 @@ pub fn judge(scans: &[ScanResult], dir: &Path, flags: &[String], prover: &Prover
             }
         };
         for f in &p.findings {
-            j.warnings.push(format!("{}: {}", r.file, clean(f)));
+            j.warnings.push(finding(&r.file, &clean(f)));
         }
         let accepted = total(&guarded);
         if accepted > 0 {
@@ -529,7 +544,7 @@ mod tests {
         assert!(j.guarded.is_empty());
         assert_eq!(j.unproven[0].unguarded, scans[0].by_needs);
         let t = violations_text(&j.remaining);
-        assert!(t.contains("UNGUARDED (no_guard:") && t.contains("vpaddd"), "{}", t);
+        assert!(t.contains("UNGUARDED (no_guard:") && t.contains("vpaddd"), "{:?}", t);
     }
 
     #[test]
@@ -540,7 +555,7 @@ mod tests {
         assert_eq!(j.unproven[0].unknown, scans[0].by_needs);
         assert!(j.unproven[0].reasons.contains_key("other_feature_tested"), "{:?}", j.unproven);
         let t = violations_text(&j.remaining);
-        assert!(t.contains("guard UNKNOWN (other_feature_tested:") && t.contains("not avx2"), "{}", t);
+        assert!(t.contains("guard UNKNOWN (other_feature_tested:") && t.contains("not avx2"), "{:?}", t);
         assert!(j.warnings.iter().any(|w| w.contains("wrong_feature_test")), "{:?}", j.warnings);
     }
 
@@ -763,7 +778,7 @@ mod tests {
         // Cut in the middle: the section headers at the end are gone.
         std::fs::write(&bin, &whole[..whole.len() / 2]).unwrap();
         let e = scan_dir(&d, &ivy()).unwrap_err();
-        assert!(e.contains("cannot be scanned"), "{}", e);
+        assert!(e.contains("cannot be scanned"), "{:?}", e);
         if let Ok(p) = analyze_file(&bin, &ivy()) {
             assert!(p.guarded.is_empty(), "{:?}", p);
         }

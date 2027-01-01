@@ -120,6 +120,134 @@ msgstr "{path}: {why}. Wpisz polecenie z sudo albo podaj bazę w KOVAL_DB"
 msgid "{path} does not say where the database is (KOVAL_DB with a whole path). Name it in KOVAL_DB"
 msgstr "{path} nie mówi, gdzie jest baza (KOVAL_DB z pełną ścieżką). Podaj ją w KOVAL_DB"
 
+#: core/server/src/ctarget.rs
+msgid "C/C++ backend builds for {c_targets} only, not {triple}"
+msgstr "C i C++ buduje się tu tylko dla {c_targets}, nie dla {triple}"
+
+#: core/server/src/ctarget.rs
+msgid "This is a 32-bit (i686) build: Koval proves CPUID guards in x86-64 code only, so code chosen at run time for newer CPUs cannot be accepted. Either turn that dispatch off in the project (a configure or CMake option, or a -D definition), or keep [swarog] enable = \"auto\" so that SWARog lowers the intrinsics (hand-written vector assembly cannot be lowered). GCC's __builtin_cpu_supports and __builtin_cpu_init bring libgcc's detection code with an XGETBV, which is not proven either: test with <cpuid.h> instead."
+msgstr "To budowanie jest 32-bitowe (i686), a Koval umie dowieść sprawdzenia procesora (CPUID) tylko w kodzie x86-64, więc kodu dla nowszych procesorów, wybieranego w czasie działania, nie da się przyjąć. Wyłącz ten wybór w projekcie (opcją configure lub CMake albo definicją -D) albo zostaw [swarog] enable = \"auto\", żeby SWARog zamienił te instrukcje (wektorowego asemblera pisanego ręcznie nie zamieni). Funkcje __builtin_cpu_supports i __builtin_cpu_init z GCC wnoszą z libgcc kod wykrywający procesor z instrukcją XGETBV, której też się tu nie dowodzi: sprawdzaj procesor przez <cpuid.h>."
+
+#: core/server/src/extlink.rs
+msgid "{code}: koval.toml [swarog_ext]: {what}"
+msgstr "{code}: koval.toml [swarog_ext]: {what}"
+
+#: core/server/src/extlink.rs
+msgid "link: at most {max_rules} rules"
+msgstr "link: najwyżej tyle reguł: {max_rules}"
+
+#: core/server/src/extlink.rs
+msgid "link: unknown rule {chars} (known: {known})"
+msgstr "link: nieznana reguła {chars} (znane: {known})"
+
+#: core/server/src/extlink.rs
+msgid "link: {value} is listed twice"
+msgstr "link: {value} podano dwa razy"
+
+#: core/server/src/extlink.rs
+msgid "on_unredirected: expected \"error\" or \"warn\", not {chars}"
+msgstr "on_unredirected: może być \"error\" albo \"warn\", nie {chars}"
+
+#: core/server/src/extlink.rs
+msgid "unknown rule {value}"
+msgstr "nieznana reguła {value}"
+
+#: core/server/src/extlink.rs
+msgid "rule {value} applies to C/C++ builds only (languages: {languages})"
+msgstr "reguła {value} dotyczy tylko budowań w C i C++ (języki: {languages})"
+
+#: core/server/src/extlink.rs
+msgid "rule {value} does not apply to the target {target} (targets: {targets})"
+msgstr "reguła {value} nie dotyczy celu {target} (cele: {targets})"
+
+#: core/server/src/extlink.rs
+msgid "rule {value} needs libc {libc}"
+msgstr "reguła {value} wymaga biblioteki C {libc}"
+
+#: core/server/src/extlink.rs
+msgid "the oracle results could not be checked: an answer is missing"
+msgstr "wyników sprawdzianu nie dało się ocenić: brakuje odpowiedzi"
+
+#: core/server/src/extlink.rs
+msgid "found a difference"
+msgstr "znalazł różnicę"
+
+#: core/server/src/extlink.rs
+msgid "gave no verdict"
+msgstr "nie dał odpowiedzi"
+
+#: core/server/src/extlink.rs
+msgid "rule {id}: the oracle of {symbol} ({compare}, {count} cases) {what}: {detail}"
+msgstr "reguła {id}: sprawdzian funkcji {symbol} ({compare}, przypadków: {count}) {what}: {detail}"
+
+#: core/server/src/extlink.rs
+msgid "{list} and {more} more"
+msgstr "{list} i jeszcze {more}"
+
+#: core/server/src/extlink.rs
+msgid "{code}: SWARog Ext link rules: stopped before the build: {why}"
+msgstr "{code}: reguły SWARog Ext: zatrzymano przed budowaniem: {why}"
+
+#: core/server/src/extlink.rs
+msgid "{code}: SWARog Ext link rules: stopped before the build: {chars}"
+msgstr "{code}: reguły SWARog Ext: zatrzymano przed budowaniem: {chars}"
+
+#: core/server/src/extlink.rs
+msgid "{code}: SWARog Ext link rules: {what}"
+msgstr "{code}: reguły SWARog Ext: {what}"
+
+#: core/server/src/extlink.rs
+msgid "library list rejected: {why}"
+msgstr "odrzucono listę bibliotek: {why}"
+
+#: core/server/src/extlink.rs
+msgid "the guest reported no library list (see the job log)"
+msgstr "maszyna budująca nie podała listy bibliotek (patrz log zlecenia)"
+
+#: core/server/src/extlink.rs
+msgid "calls were not looked for in {count} returned file(s) that are not linked programs or libraries: {files} (see swarog_ext.link.not_examined)"
+msgstr "w zwróconych plikach, które nie są złączonymi programami ani bibliotekami, nie szukano wywołań; takich plików jest {count}: {files} (patrz swarog_ext.link.not_examined)"
+
+#: core/server/src/extlink.rs
+msgid "rule {id}: {file}: the file cannot be read in full, so calls of {symbols} may be missing here: {problems}"
+msgstr "reguła {id}: {file}: pliku nie da się odczytać w całości, więc może tu brakować wywołań {symbols}: {problems}"
+
+#: core/server/src/extlink.rs
+msgid "rule {id}: {file}: __wrap_{symbol} is not the code the oracle tested"
+msgstr "reguła {id}: {file}: __wrap_{symbol} to nie ten kod, który przeszedł sprawdzian"
+
+#: core/server/src/extlink.rs
+msgid "rule {id}: {file}: {original} call(s) of {symbol} still reach the original: {why}; {places}"
+msgstr "reguła {id}: {file}: wywołań, które nadal trafiają do pierwotnej funkcji {symbol}, jest {original}: {why}; {places}"
+
+#: core/server/src/extlink.rs
+msgid "sites unknown (stripped)"
+msgstr "miejsca nieznane (plik bez symboli)"
+
+#: core/server/src/extlink.rs
+msgid "rule {id} (detect): {file}: {original} call(s) of {symbol} ({reason}): {places}"
+msgstr "reguła {id} (detect): {file}: wywołań funkcji {symbol} jest {original} ({reason}): {places}"
+
+#: core/server/src/extlink.rs
+msgid "rule {id}: {file}: the shared library {library} calls {symbol} itself; those calls are not redirected (guest claim)"
+msgstr "reguła {id}: {file}: biblioteka współdzielona {library} sama wywołuje {symbol}; te wywołania nie są przekierowane (tak podaje maszyna budująca)"
+
+#: core/server/src/extlink.rs
+msgid "rule {id}: not checked in {count} returned file(s) without a symbol table: whether the replacement is there, whether it is the tested code, and the calls that reach it: {files}"
+msgstr "reguła {id}: w zwróconych plikach bez tablicy symboli (jest ich {count}) nie sprawdzono, czy jest w nich zamiennik, czy to ten sprawdzony kod i które wywołania do niego trafiają: {files}"
+
+#: core/server/src/extlink.rs
+msgid "rule {id}: no call in the returned binaries reaches the replacement"
+msgstr "reguła {id}: żadne wywołanie w zwróconych programach nie trafia do zamiennika"
+
+#: core/server/src/extlink.rs
+msgid ""
+"calls not redirected (set [swarog_ext] on_unredirected = \"warn\" to accept):\n"
+"{calls}"
+msgstr ""
+"nieprzekierowane wywołania (żeby je przyjąć, ustaw [swarog_ext] on_unredirected = \"warn\"):\n"
+"{calls}"
+
 #: core/server/src/factors.rs
 msgid "what the database says about this server is damaged: start the server again, then ask again"
 msgstr "to, co baza danych mówi o tym serwerze, jest uszkodzone: uruchom serwer ponownie, a potem spróbuj jeszcze raz"
@@ -195,6 +323,342 @@ msgstr "Jego tożsamość, którą koval też musi pokazać: {identity}"
 #: core/server/src/factors.rs
 msgid "From another computer this needs a tunnel, open for as long as it is used: {command}"
 msgstr "Z innego komputera potrzebny jest tunel, otwarty tak długo, jak się z niego korzysta: {command}"
+
+#: core/server/src/fetch.rs
+msgid "Source directory is not accessible"
+msgstr "Katalog ze źródłami jest niedostępny"
+
+#: core/server/src/fetch.rs
+msgid "Cargo.lock is required (commit it to the repository)"
+msgstr "Potrzebny jest Cargo.lock (dodaj go do repozytorium)"
+
+#: core/server/src/fetch.rs
+msgid "Cargo.lock is not valid TOML: {why}"
+msgstr "Cargo.lock nie jest poprawnym plikiem TOML: {why}"
+
+#: core/server/src/fetch.rs
+msgid "a git repository"
+msgstr "repozytorium gita"
+
+#: core/server/src/fetch.rs
+msgid "another registry"
+msgstr "inny rejestr"
+
+#: core/server/src/fetch.rs
+msgid "an unknown kind of source"
+msgstr "nieznany rodzaj źródła"
+
+#: core/server/src/fetch.rs
+msgid "Package {name} {version} uses a source that is not allowed ({kind}); only crates.io is permitted"
+msgstr "Pakiet {name} {version} pochodzi z niedozwolonego źródła ({kind}); wolno tylko z crates.io"
+
+#: core/server/src/fetch.rs
+msgid "Path dependency '{rel}' points outside the repository"
+msgstr "Zależność ze ścieżką „{rel}” prowadzi poza repozytorium"
+
+#: core/server/src/fetch.rs
+msgid "The project has more than {max_manifests} Cargo.toml manifests"
+msgstr "Projekt ma więcej niż {max_manifests} plików Cargo.toml"
+
+#: core/server/src/fetch.rs
+msgid "Cargo.toml is required at the project root"
+msgstr "W katalogu głównym projektu musi być Cargo.toml"
+
+#: core/server/src/fetch.rs
+msgid "Cargo.toml is not valid TOML: {why}"
+msgstr "Cargo.toml nie jest poprawnym plikiem TOML: {why}"
+
+#: core/server/src/fetch.rs
+msgid "Dependency '{name}' in {file} has a path that points outside the repository"
+msgstr "Zależność „{name}” w {file} ma ścieżkę, która prowadzi poza repozytorium"
+
+#: core/server/src/fetch.rs
+msgid "Workspace member '{pattern}' points outside the repository"
+msgstr "Człon obszaru roboczego „{pattern}” prowadzi poza repozytorium"
+
+#: core/server/src/fetch.rs
+msgid "Unsupported workspace member pattern '{pattern}'"
+msgstr "Nieobsługiwany wzorzec członu obszaru roboczego „{pattern}”"
+
+#: core/server/src/fetch.rs
+msgid "Dependency '{name}' in {file} {what}; only crates.io is permitted"
+msgstr "Zależność „{name}” w {file} {what}; wolno tylko z crates.io"
+
+#: core/server/src/fetch.rs
+msgid "comes from a git repository"
+msgstr "pochodzi z repozytorium gita"
+
+#: core/server/src/fetch.rs
+msgid "comes from another registry"
+msgstr "pochodzi z innego rejestru"
+
+#: core/server/src/fetch.rs
+msgid "is a patch of a source other than crates.io"
+msgstr "podmienia źródło inne niż crates.io"
+
+#: core/server/src/fetch.rs
+msgid "is replaced by something outside the repository"
+msgstr "jest zastąpiona czymś spoza repozytorium"
+
+#: core/server/src/fetch.rs
+msgid "Cargo.lock has a package with an invalid name or version"
+msgstr "W Cargo.lock jest pakiet z niepoprawną nazwą lub wersją"
+
+#: core/server/src/fetch.rs
+msgid "Cargo.lock cannot be processed"
+msgstr "Nie da się przetworzyć Cargo.lock"
+
+#: core/server/src/fetch.rs
+msgid "Dependency fetch failed: {why}"
+msgstr "Nie udało się pobrać zależności: {why}"
+
+#: core/server/src/fetch.rs
+msgid "The server cannot make the sandbox that fetches dependencies (bwrap); its administrator: deploy/setup.sh --check"
+msgstr "Serwer nie może utworzyć piaskownicy do pobierania zależności (bwrap); dla administratora: deploy/setup.sh --check"
+
+#: core/server/src/fetch.rs
+msgid "Cannot prepare output directory: {why}"
+msgstr "Nie można przygotować katalogu na wynik: {why}"
+
+#: core/server/src/fetch.rs
+msgid "Output directory is not accessible"
+msgstr "Katalog na wynik jest niedostępny"
+
+#: core/server/src/fetch.rs
+msgid "Cannot create vendor directory: {why}"
+msgstr "Nie można utworzyć katalogu na zależności: {why}"
+
+#: core/server/src/fetch.rs
+msgid "cargo vendor reported a non-crates.io source"
+msgstr "cargo vendor wskazał źródło inne niż crates.io"
+
+#: core/server/src/fetch.rs
+msgid "cargo vendor did not print a source replacement"
+msgstr "cargo vendor nie podał, czym zastąpić źródło"
+
+#: core/server/src/fetched.rs
+msgid "{code}: koval.toml [[fetch]]{which}: {why}"
+msgstr "{code}: koval.toml [[fetch]]{which}: {why}"
+
+#: core/server/src/fetched.rs core/server/src/guard.rs core/server/src/options.rs core/server/src/backend/c.rs
+msgid "Failed to parse koval.toml: {why}"
+msgstr "Nie da się odczytać koval.toml: {why}"
+
+#: core/server/src/fetched.rs
+msgid "expected a list of tables"
+msgstr "powinna tu być lista tabel"
+
+#: core/server/src/fetched.rs
+msgid "{count} entries (at most {max_entries})"
+msgstr "wpisów: {count} (najwyżej {max_entries})"
+
+#: core/server/src/fetched.rs
+msgid "the name is given twice (capital and small letters are the same)"
+msgstr "nazwę podano dwa razy (wielkość liter nie ma znaczenia)"
+
+#: core/server/src/fetched.rs
+msgid "the name has 1 to {name_max} characters of A-Z a-z 0-9 _ . + - and starts with a letter, a digit or _"
+msgstr "nazwa ma od 1 do {name_max} znaków z A-Z a-z 0-9 _ . + - i zaczyna się literą, cyfrą albo _"
+
+#: core/server/src/fetched.rs
+msgid "{algorithm} is not a digest of that kind in hexadecimal digits"
+msgstr "{algorithm} nie jest skrótem tego rodzaju zapisanym szesnastkowo"
+
+#: core/server/src/fetched.rs
+msgid "url needs a digest of the archive: sha256, sha384 or sha512"
+msgstr "url wymaga skrótu archiwum: sha256, sha384 albo sha512"
+
+#: core/server/src/fetched.rs
+msgid "commit is the full commit id (40 or 64 hexadecimal digits), not a branch, a tag or its beginning"
+msgstr "commit to pełny identyfikator zatwierdzenia (40 lub 64 cyfry szesnastkowe), a nie gałąź, etykieta ani jego początek"
+
+#: core/server/src/fetched.rs
+msgid "git needs commit, the full commit id: a branch or a tag can change"
+msgstr "git wymaga pola commit z pełnym identyfikatorem: gałąź i etykieta mogą się zmienić"
+
+#: core/server/src/fetched.rs
+msgid "give either url with one of sha256, sha384 and sha512, or git with commit"
+msgstr "podaj albo url z jednym z sha256, sha384 i sha512, albo git z commit"
+
+#: core/server/src/fetched.rs
+msgid "subdir: {e}"
+msgstr "subdir: {e}"
+
+#: core/server/src/fetched.rs
+msgid "subdir: only A-Z a-z 0-9 _ . + - / are allowed"
+msgstr "subdir: dozwolone są tylko A-Z a-z 0-9 _ . + - /"
+
+#: core/server/src/fetched.rs
+msgid "{code}: cannot prepare a directory for fetched sources: {e}"
+msgstr "{code}: nie można przygotować katalogu na pobrane źródła: {e}"
+
+#: core/server/src/fetched.rs
+msgid "subdir {dir} is not a directory of it"
+msgstr "subdir {dir} nie jest jego katalogiem"
+
+#: core/server/src/fetched.rs
+msgid "{code}: [[fetch]] {name} ({url}): {why}"
+msgstr "{code}: [[fetch]] {name} ({url}): {why}"
+
+#: core/server/src/fetched.rs
+msgid "{code}: {e}"
+msgstr "{code}: {e}"
+
+#: core/server/src/fetched.rs
+msgid "the archive is empty"
+msgstr "archiwum jest puste"
+
+#: core/server/src/fetched.rs
+msgid "the archive was not unpacked: {e}"
+msgstr "archiwum nie zostało rozpakowane: {e}"
+
+#: core/server/src/fetched.rs
+msgid "the name of the host cannot be resolved"
+msgstr "nie da się ustalić adresu tego serwera po nazwie"
+
+#: core/server/src/fetched.rs core/server/src/tool_words.rs
+msgid "job cancelled"
+msgstr "zlecenie anulowane"
+
+#: core/server/src/fetched.rs
+msgid "it cannot be downloaded: the connection failed"
+msgstr "nie da się tego pobrać: połączenie zawiodło"
+
+#: core/server/src/fetched.rs
+msgid "the server at this address answers with a redirect, and KOVAL follows none: name the final address, {to}"
+msgstr "serwer pod tym adresem przekierowuje, a KOVAL za przekierowaniami nie idzie: podaj adres końcowy, {to}"
+
+#: core/server/src/fetched.rs
+msgid "the server at this address answers with a redirect to an address that cannot be named here (a temporary one, for example): name another address, or git with commit"
+msgstr "serwer pod tym adresem przekierowuje na adres, którego nie da się tu wpisać (na przykład tymczasowy): podaj inny adres albo git z commit"
+
+#: core/server/src/fetched.rs
+msgid "the server at this address answers {status}"
+msgstr "serwer pod tym adresem odpowiada {status}"
+
+#: core/server/src/fetched.rs
+msgid "another content than the table says: expected {digest}, the server at the address sent {algorithm}:{got}"
+msgstr "zawartość jest inna, niż podaje tabela: miało być {digest}, a serwer spod tego adresu przysłał {algorithm}:{got}"
+
+#: core/server/src/fetched.rs
+msgid "the archive was not unpacked: {why}"
+msgstr "archiwum nie zostało rozpakowane: {why}"
+
+#: core/server/src/fetched.rs
+msgid "{code}: the server's program was replaced while it runs; its administrator has to restart the server"
+msgstr "{code}: program serwera podmieniono w czasie działania; administrator musi uruchomić serwer ponownie"
+
+#: core/server/src/fetched.rs
+msgid "{code}: bwrap cannot be started: {e}"
+msgstr "{code}: nie można uruchomić bwrap: {e}"
+
+#: core/server/src/fetched.rs
+msgid "{code}: the server cannot unpack an archive in its sandbox (bwrap); its administrator: deploy/setup.sh --check"
+msgstr "{code}: serwer nie może rozpakować archiwum w piaskownicy (bwrap); dla administratora: deploy/setup.sh --check"
+
+#: core/server/src/fetched.rs
+msgid "it is a zip; KOVAL unpacks tar archives (also gz, xz, bz2, zst): name the project's tar archive, or git with commit"
+msgstr "to jest plik zip, a KOVAL rozpakowuje archiwa tar (także gz, xz, bz2, zst): podaj archiwum tar projektu albo git z commit"
+
+#: core/server/src/fetched.rs
+msgid "it cannot be read ({e})"
+msgstr "nie da się tego odczytać ({e})"
+
+#: core/server/src/fetched.rs
+msgid "the server has no {program}, which this archive needs"
+msgstr "serwer nie ma programu {program}, którego wymaga to archiwum"
+
+#: core/server/src/fetched.rs
+msgid "the compressed data is damaged"
+msgstr "skompresowane dane są uszkodzone"
+
+#: core/server/src/guard.rs
+msgid "koval.toml: [guard] has no key {key}, only policy{hint}"
+msgstr "koval.toml: [guard] nie ma klucza {key}, jest tylko policy{hint}"
+
+#: core/server/src/guard.rs
+msgid "koval.toml: {e}"
+msgstr "koval.toml: {e}"
+
+#: core/server/src/guard.rs
+msgid "internal error: the Guard verdict cannot be stored: {e}"
+msgstr "błąd wewnętrzny: nie można zapisać oceny Guard: {e}"
+
+#: core/server/src/guard.rs
+msgid "internal error: {e}"
+msgstr "błąd wewnętrzny: {e}"
+
+#: core/server/src/guard.rs
+msgid "listed as MALICIOUS: remove it; it cannot be allowed, and a machine that ran it should be examined"
+msgstr "jest na liście ZŁOŚLIWYCH: usuń to; tego nie można dopuścić, a komputer, na którym to działało, trzeba sprawdzić"
+
+#: core/server/src/guard.rs
+msgid "update it to {to} or newer"
+msgstr "zaktualizuj do {to} lub nowszej"
+
+#: core/server/src/guard.rs
+msgid "{file} in {fixed}"
+msgstr "{file} w {fixed}"
+
+#: core/server/src/guard.rs
+msgid "no fixed version yet"
+msgstr "nie ma jeszcze poprawionej wersji"
+
+#: core/server/src/guard.rs
+msgid "no version is known that repairs all of it; repaired alone: {ends}"
+msgstr "nie jest znana wersja, która naprawia wszystko; naprawione osobno: {ends}"
+
+#: core/server/src/guard.rs
+msgid "there are no advisories for it on this server"
+msgstr "na tym serwerze nie ma dla niego ostrzeżeń"
+
+#: core/server/src/guard.rs
+msgid "the advisories on this server cannot be (completely) read"
+msgstr "ostrzeżeń na tym serwerze nie da się odczytać (w całości)"
+
+#: core/server/src/guard.rs
+msgid "the advisories are of {fetched_at} (at most {max_age_days} days old, from a source that still changes)"
+msgstr "ostrzeżenia są z {fetched_at} (mogą mieć najwyżej {max_age_days} dni i pochodzić ze źródła, które nadal się zmienia)"
+
+#: core/server/src/guard.rs
+msgid "{code}: KOVAL Guard could not check the program and the policy is {policy}: {why}"
+msgstr "{code}: KOVAL Guard nie mógł sprawdzić programu, a zasada to {policy}: {why}"
+
+#: core/server/src/guard.rs
+msgid " and {count} more"
+msgstr " i jeszcze {count}"
+
+#: core/server/src/guard.rs
+msgid "{name} {version} ({ids}{more}): {what}"
+msgstr "{name} {version} ({ids}{more}): {what}"
+
+#: core/server/src/guard.rs
+msgid "; and {count} more"
+msgstr "; i jeszcze {count}"
+
+#: core/server/src/guard.rs
+msgid "{code}: refused by KOVAL Guard (policy {policy}): {list}{more}"
+msgstr "{code}: odrzucone przez KOVAL Guard (zasada {policy}): {list}{more}"
+
+#: core/server/src/leftout.rs
+msgid "it cannot be scanned"
+msgstr "nie da się jej sprawdzić"
+
+#: core/server/src/leftout.rs
+msgid "{instructions} instruction(s) the target cannot execute, with no provable guard"
+msgstr "instrukcji, których docelowy procesor nie wykona i dla których nie dowiedziono sprawdzenia procesora, jest {instructions}"
+
+#: core/server/src/leftout.rs
+msgid "{file} is not in the result: {what} (first: {reason}). Programs and shared libraries linked with it are checked on their own; pkg-config or CMake files of the project may still name it"
+msgstr "{file} nie wchodzi do wyniku: {what} (pierwsza: {reason}). Programy i biblioteki współdzielone złączone z tą biblioteką są sprawdzane osobno; pliki pkg-config lub CMake projektu mogą ją nadal wymieniać"
+
+#: core/server/src/leftout.rs
+msgid "{instruction} needs {needs}: {reason}"
+msgstr "{instruction} wymaga {needs}: {reason}"
+
+#: core/server/src/leftout.rs
+msgid "no proof"
+msgstr "brak dowodu"
 
 #: core/server/src/mail.rs
 msgid "{name} has a wrong value"
@@ -568,6 +1032,178 @@ msgstr "Nie ustawiono KOVAL_PUBLIC_URL: żadna usługa z pliku ról nie może si
 msgid "{name} is ignored: the role file says it now"
 msgstr "{name} jest pomijane: teraz mówi o tym plik ról"
 
+#: core/server/src/options.rs
+msgid "character {bad} is not allowed (allowed: A-Z a-z 0-9 . _ + , / : = @ -)"
+msgstr "znak {bad} jest niedozwolony (dozwolone: A-Z a-z 0-9 . _ + , / : = @ -)"
+
+#: core/server/src/options.rs
+msgid "not --name or --name=value"
+msgstr "to nie jest --nazwa ani --nazwa=wartość"
+
+#: core/server/src/options.rs
+msgid "Koval sets the directories and the machine of configure"
+msgstr "Katalogi i maszynę dla configure ustawia Koval"
+
+#: core/server/src/options.rs
+msgid "names starting with koval are reserved"
+msgstr "nazwy zaczynające się od koval są zastrzeżone"
+
+#: core/server/src/options.rs
+msgid "expected --name, --name=value or one bare word (no other options, no VAR=value)"
+msgstr "powinno być --nazwa, --nazwa=wartość albo jedno słowo (bez innych opcji i bez ZMIENNA=wartość)"
+
+#: core/server/src/options.rs
+msgid "expected VAR=value or a goal name (no options)"
+msgstr "powinno być ZMIENNA=wartość albo nazwa celu (bez opcji)"
+
+#: core/server/src/options.rs
+msgid "not VAR=value"
+msgstr "to nie jest ZMIENNA=wartość"
+
+#: core/server/src/options.rs
+msgid "Koval sets this variable (use koval.toml cflags, cxxflags or ldflags for flags)"
+msgstr "Tę zmienną ustawia Koval (na opcje kompilatora są cflags, cxxflags i ldflags w koval.toml)"
+
+#: core/server/src/options.rs
+msgid "too many {what}: {count} (at most {list_max})"
+msgstr "za dużo wpisów {what}: {count} (najwyżej {list_max})"
+
+#: core/server/src/options.rs
+msgid "invalid {what} entry {shown}...: longer than {entry_max_bytes} bytes"
+msgstr "niepoprawny wpis {what} {shown}...: dłuższy niż {entry_max_bytes} bajtów"
+
+#: core/server/src/options.rs
+msgid "invalid {what} entry {shown}: {why}"
+msgstr "niepoprawny wpis {what} {shown}: {why}"
+
+#: core/server/src/options.rs
+msgid "invalid {what} entry {shown}: {name} is given more than once"
+msgstr "niepoprawny wpis {what} {shown}: {name} podano więcej niż raz"
+
+#: core/server/src/options.rs
+msgid "invalid source_dir {shown}...: longer than {entry_max_bytes} bytes"
+msgstr "niepoprawny source_dir {shown}...: dłuższy niż {entry_max_bytes} bajtów"
+
+#: core/server/src/options.rs
+msgid "invalid source_dir {shown}: {why}"
+msgstr "niepoprawny source_dir {shown}: {why}"
+
+#: core/server/src/options.rs
+msgid "koval.toml [c]: {why}"
+msgstr "koval.toml [c]: {why}"
+
+#: core/server/src/options.rs
+msgid "is a symbolic link"
+msgstr "jest dowiązaniem symbolicznym"
+
+#: core/server/src/options.rs
+msgid "is not a directory"
+msgstr "nie jest katalogiem"
+
+#: core/server/src/options.rs
+msgid "is not in the repository"
+msgstr "nie istnieje w repozytorium"
+
+#: core/server/src/options.rs
+msgid "cannot be read"
+msgstr "nie da się odczytać"
+
+#: core/server/src/options.rs
+msgid "source_dir {path}: {part} {wrong}"
+msgstr "source_dir {path}: {part} {wrong}"
+
+#: core/server/src/options.rs
+msgid "give binary or binaries, not both"
+msgstr "podaj binary albo binaries, nie oba"
+
+#: core/server/src/options.rs
+msgid "not a program name (at most 64 characters of A-Z a-z 0-9 _ . + -, not starting with . or -)"
+msgstr "to nie jest nazwa programu (najwyżej 64 znaki z A-Z a-z 0-9 _ . + -, bez . i - na początku)"
+
+#: core/server/src/options.rs
+msgid "swarog.enable of a request is true or \"auto\"; only koval.toml can turn the check off"
+msgstr "swarog.enable w żądaniu to true albo \"auto\"; wyłączyć sprawdzanie można tylko w koval.toml"
+
+#: core/server/src/options.rs
+msgid "swarog.allow: unknown opt-in {shown} (known: {opt_ins})"
+msgstr "swarog.allow: nieznana zgoda {shown} (znane: {opt_ins})"
+
+#: core/server/src/options.rs
+msgid "swarog.allow: too many entries"
+msgstr "swarog.allow: za dużo wpisów"
+
+#: core/server/src/options.rs
+msgid "koval.toml [c]: unknown key {shown}; the nearest known key is {nearest} (known keys: {c_keys})"
+msgstr "koval.toml [c]: nieznany klucz {shown}; najbliższy znany to {nearest} (znane klucze: {c_keys})"
+
+#: core/server/src/options.rs
+msgid "configure_args are only supported for projects built with ./configure, but this project builds with {name}"
+msgstr "configure_args działa tylko w projektach budowanych przez ./configure, a ten buduje {name}"
+
+#: core/server/src/options.rs
+msgid "make_args are only supported for configure and Makefile projects, but this project builds with {name}"
+msgstr "make_args działa tylko w projektach z configure i Makefile, a ten buduje {name}"
+
+#: core/server/src/outputs.rs
+msgid "the build installed directories nested too deeply"
+msgstr "budowanie zainstalowało zbyt głęboko zagnieżdżone katalogi"
+
+#: core/server/src/outputs.rs
+msgid "Failed to read build outputs: {why}"
+msgstr "Nie udało się odczytać wyników budowania: {why}"
+
+#: core/server/src/outputs.rs
+msgid "a build output has a name that is not UTF-8"
+msgstr "nazwa jednego z wynikowych plików nie jest w UTF-8"
+
+#: core/server/src/outputs.rs
+msgid "the build produced a file named {file}, which Koval reserves for SWARog metadata"
+msgstr "budowanie utworzyło plik o nazwie {file}, którą Koval zastrzega dla danych SWARoga"
+
+#: core/server/src/outputs.rs
+msgid "cannot leave a file out of the result: {why}"
+msgstr "nie można pominąć pliku w wyniku: {why}"
+
+#: core/server/src/outputs.rs
+msgid "cannot read the list of links: {why}"
+msgstr "nie można odczytać listy dowiązań: {why}"
+
+#: core/server/src/outputs.rs
+msgid "the build returned an invalid list of links: {what}"
+msgstr "budowanie zwróciło niepoprawną listę dowiązań: {what}"
+
+#: core/server/src/outputs.rs
+msgid "not a regular file of at most 1 MiB"
+msgstr "to nie jest zwykły plik o wielkości do 1 MiB"
+
+#: core/server/src/outputs.rs
+msgid "not UTF-8"
+msgstr "to nie jest UTF-8"
+
+#: core/server/src/outputs.rs
+msgid "not NUL-terminated pairs"
+msgstr "to nie są pary zakończone znakiem NUL"
+
+#: core/server/src/outputs.rs
+msgid "too many links"
+msgstr "za dużo dowiązań"
+
+#: core/server/src/outputs.rs
+msgid "{path} is named twice"
+msgstr "{path} podano dwa razy"
+
+#: core/server/src/outputs.rs
+msgid "{path} does not end at a file"
+msgstr "{path} nie prowadzi do pliku"
+
+#: core/server/src/outputs.rs
+msgid "{path} does not end at a returned file"
+msgstr "{path} nie prowadzi do zwróconego pliku"
+
+#: core/server/src/outputs.rs
+msgid "cannot make the link {path}: {why}"
+msgstr "nie można utworzyć dowiązania {path}: {why}"
+
 #: core/server/src/panel_key.rs
 msgid "this is not the public part of a panel's key: koval-panel new-key writes it into a file that ends in .pub"
 msgstr "to nie jest jawna część klucza panelu: zapisuje ją koval-panel new-key do pliku z końcówką .pub"
@@ -594,6 +1230,78 @@ msgstr "{setting} musi być pełną ścieżką, od katalogu głównego: {path}"
 msgid "{path} lies in the folder of the database, or its place cannot be told: a copy of that folder would hold the secrets of the phones and their key. Name another folder"
 msgstr "{path} leży w folderze bazy albo nie da się ustalić, gdzie leży: kopia tego folderu miałaby i sekrety telefonów, i klucz do nich. Podaj inny folder"
 
+#: core/server/src/planning.rs
+msgid "the plugin of this language builds for {targets} only, not {target}"
+msgstr "wtyczka tego języka buduje tylko dla {targets}, nie dla {target}"
+
+#: core/server/src/planning.rs
+msgid "the plugin of this language has no profile-guided builds that this version of KOVAL knows"
+msgstr "wtyczka tego języka nie ma budowania z profilem (PGO), które zna ta wersja KOVALa"
+
+#: core/server/src/planning.rs
+msgid "the plugin of this language has no option {name}"
+msgstr "wtyczka tego języka nie ma opcji {name}"
+
+#: core/server/src/planning.rs
+msgid "the plugin of this language takes at most {max_items} {name}, not {count}"
+msgstr "wtyczka tego języka przyjmuje najwyżej {max_items} {name}, nie {count}"
+
+#: core/server/src/planning.rs
+msgid "source_dir {path}: {why}"
+msgstr "source_dir {path}: {why}"
+
+#: core/server/src/planning.rs
+msgid "source_dir {path}: only supported for C/C++ projects, not for this project"
+msgstr "source_dir {path}: działa tylko w projektach C i C++, nie w tym"
+
+#: core/server/src/planning.rs
+msgid "only for C and C++ projects (cargo's dependencies are fetched without it)"
+msgstr "tylko dla projektów C i C++ (zależności cargo są pobierane bez tego)"
+
+#: core/server/src/planning.rs
+msgid "only for builds in the Firecracker sandbox"
+msgstr "tylko dla budowań w piaskownicy Firecracker"
+
+#: core/server/src/planning.rs
+msgid "{code}: koval.toml [[fetch]]: {why}"
+msgstr "{code}: koval.toml [[fetch]]: {why}"
+
+#: core/server/src/planning.rs
+msgid "{code}: [time_travel] runs only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev"
+msgstr "{code}: [time_travel] działa tylko w piaskownicy Firecracker, nie przy KOVAL_SANDBOX=host-unsafe-dev"
+
+#: core/server/src/planning.rs
+msgid "the server cannot read which compiler its build image has, and the plugin swarog is made for one compiler"
+msgstr "serwer nie może odczytać, jaki kompilator ma obraz do budowania, a wtyczka swarog jest zrobiona dla jednego kompilatora"
+
+#: core/server/src/planning.rs
+msgid "{code}: the policy of this server requires that every executable file is scanned, which only builds in the Firecracker sandbox are"
+msgstr "{code}: zasady tego serwera wymagają sprawdzenia każdego pliku wykonywalnego, a to dzieje się tylko w piaskownicy Firecracker"
+
+#: core/server/src/planning.rs
+msgid "PGO optimize job missing source instrumentation job ID"
+msgstr "Zleceniu PGO brakuje identyfikatora zlecenia, z którego pochodzi profil"
+
+#: core/server/src/planning.rs
+msgid "No PGO profile record found for source job ID: {pgo_source_id}"
+msgstr "Nie ma profilu PGO dla zlecenia źródłowego: {pgo_source_id}"
+
+#: core/server/src/planning.rs
+msgid "Database error querying PGO profile: {why}"
+msgstr "Błąd bazy danych przy odczycie profilu PGO: {why}"
+
+#: core/server/src/planning.rs
+msgid "PGO source job {pgo_source_id} profile data has not been merged"
+msgstr "Dane profilu ze zlecenia PGO {pgo_source_id} nie zostały jeszcze połączone"
+
+#: core/server/src/planning.rs
+msgid "Merged profile data at {merged_path} does not exist"
+msgstr "Nie ma połączonych danych profilu w {merged_path}"
+
+#: core/server/src/planning.rs
+msgid "Failed to hash merged PGO profile: {why}"
+msgstr "Nie udało się obliczyć skrótu połączonego profilu PGO: {why}"
+
 #: core/server/src/provenance.rs
 msgid "Keys: {keys}"
 msgstr "Klucze: {keys}"
@@ -601,6 +1309,62 @@ msgstr "Klucze: {keys}"
 #: core/server/src/provenance.rs
 msgid "Signing keys were revoked: {keys}"
 msgstr "Odwołano klucze podpisu: {keys}"
+
+#: core/server/src/recipe.rs
+msgid "Failed to parse {project}: {why}"
+msgstr "Nie da się odczytać {project}: {why}"
+
+#: core/server/src/recipe.rs
+msgid "the recipe is too large: {count} bytes (at most {max_bytes} bytes)"
+msgstr "przepis jest za duży: {count} bajtów (najwyżej {max_bytes})"
+
+#: core/server/src/recipe.rs
+msgid "recipe: unknown table {shown} (known: {tables})"
+msgstr "przepis: nieznana tabela {shown} (znane: {tables})"
+
+#: core/server/src/recipe.rs
+msgid "the recipe has no table (known: {tables})"
+msgstr "przepis nie ma żadnej tabeli (znane: {tables})"
+
+#: core/server/src/recipe.rs
+msgid "koval.toml: [guard] policy = \"off\" is not allowed: a recipe can only add checking"
+msgstr "koval.toml: [guard] policy = \"off\" jest niedozwolone: przepis może tylko dodać sprawdzanie"
+
+#: core/server/src/recipe.rs
+msgid "Failed to parse {recipe}: {why}"
+msgstr "Nie da się odczytać {recipe}: {why}"
+
+#: core/server/src/recipe.rs
+msgid "{recipe} [swarog]: {what}: a recipe can only add checking; only the project's own koval.toml can take it away"
+msgstr "{recipe} [swarog]: {what}: przepis może tylko dodać sprawdzanie; odjąć je może tylko plik koval.toml projektu"
+
+#: core/server/src/recipe.rs
+msgid "exception is not allowed"
+msgstr "exception jest niedozwolone"
+
+#: core/server/src/recipe.rs
+msgid "enable = false is not allowed"
+msgstr "enable = false jest niedozwolone"
+
+#: core/server/src/recipe.rs
+msgid "enable = \"scan\" is not allowed"
+msgstr "enable = \"scan\" jest niedozwolone"
+
+#: core/server/src/recipe.rs
+msgid "on_violation = \"warn\" is not allowed"
+msgstr "on_violation = \"warn\" jest niedozwolone"
+
+#: core/server/src/recovery.rs
+msgid "KV-I0001: the KOVAL server stopped while this build was running. The project is not at fault: start the job again."
+msgstr "KV-I0001: serwer KOVAL zatrzymał się w czasie tego budowania. To nie wina projektu: uruchom zlecenie jeszcze raz."
+
+#: core/server/src/recovery.rs
+msgid "KV-I0001: the KOVAL server restarted and has no complete record of this waiting job's request. The project is not at fault: start the job again."
+msgstr "KV-I0001: serwer KOVAL uruchomił się ponownie i nie ma pełnego zapisu tego czekającego zlecenia. To nie wina projektu: uruchom zlecenie jeszcze raz."
+
+#: core/server/src/recovery.rs
+msgid "not started: the account that asked for it is not active"
+msgstr "nie rozpoczęto: konto, które o to prosiło, jest nieaktywne"
 
 #: core/server/src/rolefile.rs
 msgid "told to read the role file again, but this server was started without one: set {setting} and restart it"
@@ -671,6 +1435,1608 @@ msgstr ""
 #: core/server/src/rolefile.rs
 msgid "The file is good. To use it, name it in {setting} in the settings of the server and restart it."
 msgstr "Plik jest dobry. Aby go użyć, wpisz go jako {setting} w ustawieniach serwera i uruchom serwer ponownie."
+
+#: core/server/src/source.rs
+msgid "Only https:// project URLs are permitted"
+msgstr "Dozwolone są tylko adresy projektów zaczynające się od https://"
+
+#: core/server/src/source.rs
+msgid "project URL must not contain a user name or password"
+msgstr "adres projektu nie może zawierać nazwy użytkownika ani hasła"
+
+#: core/server/src/source.rs
+msgid "project URL leads to an address that is not public; the server's administrator can allow the host with KOVAL_SOURCE_ALLOW_HOSTS"
+msgstr "adres projektu prowadzi do adresu, który nie jest publiczny; administrator serwera może dopuścić ten komputer w KOVAL_SOURCE_ALLOW_HOSTS"
+
+#: core/server/src/source.rs
+msgid "fetching a source by name needs git 2.37 or newer on the server, and the server's git is older or its version cannot be read; tell the administrator"
+msgstr "pobranie źródła po nazwie wymaga na serwerze gita 2.37 lub nowszego, a tamtejszy jest starszy albo nie da się odczytać jego wersji; powiedz o tym administratorowi"
+
+#: core/server/src/source.rs
+msgid "the server at this address answers with a redirect, and KOVAL follows none: give the final address of the repository (often the one ending in .git)"
+msgstr "serwer pod tym adresem przekierowuje, a KOVAL za przekierowaniami nie idzie: podaj końcowy adres repozytorium (często ten z .git na końcu)"
+
+#: core/server/src/source.rs
+msgid "project URL: write the host in its plain form (a name or an address, optionally a port)"
+msgstr "adres projektu: zapisz nazwę serwera w zwykłej postaci (nazwa lub adres, ewentualnie port)"
+
+#: core/server/src/source.rs
+msgid "project URL must not have a query (?) or a fragment (#)"
+msgstr "adres projektu nie może mieć zapytania (?) ani fragmentu (#)"
+
+#: core/server/src/source.rs
+msgid "project URL is too long, or it contains whitespace, control, backslash or other characters than plain ASCII (write those as %XX)"
+msgstr "adres projektu jest za długi albo ma odstępy, znaki sterujące, ukośnik odwrotny lub znaki spoza ASCII (zapisz je jako %XX)"
+
+#: core/server/src/source.rs
+msgid "project URL is not a valid URL"
+msgstr "adres projektu nie jest poprawnym adresem URL"
+
+#: core/server/src/submodules.rs
+msgid "koval.toml [source]: {why}"
+msgstr "koval.toml [source]: {why}"
+
+#: core/server/src/submodules.rs
+msgid "koval.toml [source] submodule_depth: expected 1 to {absolute_max_depth}, not {d}"
+msgstr "koval.toml [source] submodule_depth: powinno być od 1 do {absolute_max_depth}, nie {d}"
+
+#: core/server/src/submodules.rs
+msgid "koval.toml [source]: submodule_depth needs submodules = true"
+msgstr "koval.toml [source]: submodule_depth wymaga submodules = true"
+
+#: core/server/src/submodules.rs
+msgid "{code}: koval.toml [source] submodule_depth = {depth} exceeds the limit of this server (KOVAL_MAX_SUBMODULE_DEPTH = {max})"
+msgstr "{code}: koval.toml [source] submodule_depth = {depth} przekracza granicę tego serwera (KOVAL_MAX_SUBMODULE_DEPTH = {max})"
+
+#: core/server/src/submodules.rs
+msgid "invalid URL"
+msgstr "niepoprawny adres URL"
+
+#: core/server/src/submodules.rs
+msgid "URL contains '::'"
+msgstr "adres URL zawiera „::”"
+
+#: core/server/src/submodules.rs
+msgid "URL has no host"
+msgstr "adres URL nie ma nazwy serwera"
+
+#: core/server/src/submodules.rs
+msgid "URL contains credentials"
+msgstr "adres URL zawiera dane logowania"
+
+#: core/server/src/submodules.rs
+msgid "empty or too long path"
+msgstr "ścieżka pusta albo za długa"
+
+#: core/server/src/submodules.rs
+msgid "path starts with '-'"
+msgstr "ścieżka zaczyna się od „-”"
+
+#: core/server/src/submodules.rs
+msgid "absolute path, backslash or control character"
+msgstr "ścieżka bezwzględna, ukośnik odwrotny albo znak sterujący"
+
+#: core/server/src/submodules.rs
+msgid "path component {comp} is not allowed"
+msgstr "część ścieżki {comp} jest niedozwolona"
+
+#: core/server/src/submodules.rs
+msgid "{code}: submodule refused: {what}"
+msgstr "{code}: odrzucono podmoduł: {what}"
+
+#: core/server/src/submodules.rs
+msgid ".gitmodules sets {var} twice for {name}"
+msgstr ".gitmodules ustawia {var} dwa razy dla {name}"
+
+#: core/server/src/submodules.rs
+msgid "cannot list the tree"
+msgstr "nie można odczytać drzewa plików"
+
+#: core/server/src/submodules.rs
+msgid "{links} is a submodule but there is no .gitmodules"
+msgstr "{links} jest podmodułem, ale nie ma pliku .gitmodules"
+
+#: core/server/src/submodules.rs
+msgid ".gitmodules cannot be parsed"
+msgstr "nie da się odczytać .gitmodules"
+
+#: core/server/src/submodules.rs
+msgid ".gitmodules entry {name} has no path"
+msgstr "wpis {name} w .gitmodules nie ma path"
+
+#: core/server/src/submodules.rs
+msgid ".gitmodules entry {name} has no url"
+msgstr "wpis {name} w .gitmodules nie ma url"
+
+#: core/server/src/submodules.rs
+msgid "{name}: path {path}: {why}"
+msgstr "{name}: ścieżka {path}: {why}"
+
+#: core/server/src/submodules.rs
+msgid "{name}: its address is not shown, because it may hold a password: {why}"
+msgstr "{name}: adresu nie pokazano, bo może zawierać hasło: {why}"
+
+#: core/server/src/submodules.rs
+msgid "{name}: update = {u} (only the default checkout is allowed)"
+msgstr "{name}: update = {u} (dozwolone jest tylko zwykłe pobranie)"
+
+#: core/server/src/submodules.rs
+msgid "two .gitmodules entries use the path {path}"
+msgstr "dwa wpisy w .gitmodules mają ścieżkę {path}"
+
+#: core/server/src/submodules.rs
+msgid "path {path}: {why}"
+msgstr "ścieżka {path}: {why}"
+
+#: core/server/src/submodules.rs
+msgid "{path}: unexpected commit id"
+msgstr "{path}: nieoczekiwany identyfikator zatwierdzenia"
+
+#: core/server/src/submodules.rs
+msgid "{path} is a submodule but .gitmodules has no entry for it"
+msgstr "{path} jest podmodułem, ale .gitmodules nie ma dla niego wpisu"
+
+#: core/server/src/submodules.rs
+msgid "{rel}: {c} is a symbolic link"
+msgstr "{rel}: {c} jest dowiązaniem symbolicznym"
+
+#: core/server/src/submodules.rs
+msgid "{rel}: {c} is not a directory"
+msgstr "{rel}: {c} nie jest katalogiem"
+
+#: core/server/src/submodules.rs
+msgid "{rel} exists and is not empty"
+msgstr "{rel} istnieje i nie jest pusty"
+
+#: core/server/src/submodules.rs
+msgid "{what} {commit} of {url}"
+msgstr "{what} {commit} z {url}"
+
+#: core/server/src/submodules.rs
+msgid "cannot initialise a repository for"
+msgstr "nie można przygotować repozytorium dla zatwierdzenia"
+
+#: core/server/src/submodules.rs
+msgid "cannot fetch commit"
+msgstr "nie można pobrać zatwierdzenia"
+
+#: core/server/src/submodules.rs
+msgid "the repository does not contain commit"
+msgstr "w repozytorium nie ma zatwierdzenia"
+
+#: core/server/src/submodules.rs
+msgid "cannot check out"
+msgstr "nie można odtworzyć plików z zatwierdzenia"
+
+#: core/server/src/submodules.rs
+msgid "checked-out commit differs from"
+msgstr "pobrane zatwierdzenie jest inne niż"
+
+#: core/server/src/submodules.rs
+msgid "{code}: {who} contains submodules at nesting level {level}, deeper than submodule_depth = {max}"
+msgstr "{code}: {who} zawiera podmoduły na poziomie {level}, głębiej niż submodule_depth = {max}"
+
+#: core/server/src/submodules.rs
+msgid "the project"
+msgstr "projekt"
+
+#: core/server/src/submodules.rs
+msgid "submodule {name}"
+msgstr "podmoduł {name}"
+
+#: core/server/src/submodules.rs
+msgid "more than {max_submodules} submodules"
+msgstr "więcej niż {max_submodules} podmodułów"
+
+#: core/server/src/submodules.rs
+msgid "{full}: {err}"
+msgstr "{full}: {err}"
+
+#: core/server/src/submodules.rs
+msgid "{full}: {why}"
+msgstr "{full}: {why}"
+
+#: core/server/src/suggest.rs
+msgid "Result note: {file} needs {library}, which is not in the result: it runs only where that library is installed"
+msgstr "Uwaga o wyniku: {file} potrzebuje {library}, której nie ma w wyniku: zadziała tylko tam, gdzie ta biblioteka jest zainstalowana"
+
+#: core/server/src/suggest.rs
+msgid "Result note: the source {name} of [[fetch]] has git submodules, which are not fetched: their directories were empty"
+msgstr "Uwaga o wyniku: źródło {name} z [[fetch]] ma podmoduły gita, a tych się nie pobiera: ich katalogi były puste"
+
+#: core/server/src/suggest.rs
+msgid "Result note: the project chooses its code by processor name, and the name was left to the build machine, whose CPU is of another kind than the target's, or does not fit the target"
+msgstr "Uwaga o wyniku: projekt wybiera kod według nazwy procesora, a nazwę pozostawiono maszynie budującej, której procesor jest innego rodzaju niż docelowy, albo nazwa nie pasuje do celu"
+
+#: core/server/src/swarog.rs
+msgid "{code}: koval.toml [[swarog.exception]]: {msg}"
+msgstr "{code}: koval.toml [[swarog.exception]]: {msg}"
+
+#: core/server/src/swarog.rs
+msgid "the exception for {file} expired on {d} (reason: {reason}); fix the cause and remove it, or renew it with a new until"
+msgstr "wyjątek dla {file} wygasł {d} (powód: {reason}); usuń przyczynę i ten wyjątek albo przedłuż go nową datą until"
+
+#: core/server/src/swarog.rs
+msgid "koval.toml [swarog]: {why}"
+msgstr "koval.toml [swarog]: {why}"
+
+#: core/server/src/swarog.rs
+msgid "koval.toml [swarog] enable: expected true, false, \"auto\" or \"scan\", not {text}"
+msgstr "koval.toml [swarog] enable: może być true, false, \"auto\" albo \"scan\", nie {text}"
+
+#: core/server/src/swarog.rs
+msgid "koval.toml [swarog] allow: unknown opt-in {a} (known: {opt_ins})"
+msgstr "koval.toml [swarog] allow: nieznana zgoda {a} (znane: {opt_ins})"
+
+#: core/server/src/swarog.rs
+msgid "koval.toml [swarog]: enable = \"scan\" only warns; allow, on_violation and x87 need \"auto\" or true"
+msgstr "koval.toml [swarog]: enable = \"scan\" tylko ostrzega; allow, on_violation i x87 wymagają \"auto\" albo true"
+
+#: core/server/src/swarog.rs
+msgid "koval.toml [swarog] on_violation: expected \"error\" or \"warn\", not {other}"
+msgstr "koval.toml [swarog] on_violation: może być \"error\" albo \"warn\", nie {other}"
+
+#: core/server/src/swarog.rs
+msgid "koval.toml [swarog] x87: expected \"fast\" or \"exact\", not {other}"
+msgstr "koval.toml [swarog] x87: może być \"fast\" albo \"exact\", nie {other}"
+
+#: core/server/src/swarog.rs
+msgid "koval.toml [swarog]: allow, on_violation, x87 and exception need SWARog enabled (enable = false)"
+msgstr "koval.toml [swarog]: allow, on_violation, x87 i exception wymagają włączonego SWARoga (jest enable = false)"
+
+#: core/server/src/swarog.rs
+msgid "swarog.allow of the request needs SWARog: add swarog.enable = \"auto\" or true"
+msgstr "swarog.allow w żądaniu wymaga SWARoga: dodaj swarog.enable = \"auto\" albo true"
+
+#: core/server/src/swarog.rs
+msgid "at most {exception_max_count} entries"
+msgstr "najwyżej tyle wpisów: {exception_max_count}"
+
+#: core/server/src/swarog.rs
+msgid "entry {count}: {what}"
+msgstr "wpis {count}: {what}"
+
+#: core/server/src/swarog.rs
+msgid "file is required (a file name or glob such as \"libmtmd.so*\")"
+msgstr "potrzebne jest file (nazwa pliku albo wzorzec, np. \"libmtmd.so*\")"
+
+#: core/server/src/swarog.rs
+msgid "file must be a file name or glob of letters, digits and . _ + - * ? (not just wildcards, no '/')"
+msgstr "file musi być nazwą pliku albo wzorcem z liter, cyfr i znaków . _ + - * ? (nie same * i ?, bez „/”)"
+
+#: core/server/src/swarog.rs
+msgid "features is required (the ISA features allowed in these files)"
+msgstr "potrzebne jest features (rozszerzenia procesora dozwolone w tych plikach)"
+
+#: core/server/src/swarog.rs
+msgid "features must name 1 to 16 features"
+msgstr "features musi wymieniać od 1 do 16 rozszerzeń"
+
+#: core/server/src/swarog.rs
+msgid "invalid feature name {file}"
+msgstr "niepoprawna nazwa rozszerzenia {file}"
+
+#: core/server/src/swarog.rs
+msgid "reason is required (why the code is safe, e.g. \"lzcnt behind a CPUID check\")"
+msgstr "potrzebne jest reason (dlaczego ten kod jest bezpieczny, np. \"lzcnt behind a CPUID check\")"
+
+#: core/server/src/swarog.rs
+msgid "reason is longer than 500 characters or has control characters"
+msgstr "reason ma więcej niż 500 znaków albo znaki sterujące"
+
+#: core/server/src/swarog.rs
+msgid "until is required (a date YYYY-MM-DD, or a roadmap item such as \"swarog doctor guard detection - roadmap Binary insight item 1\")"
+msgstr "potrzebne jest until (data RRRR-MM-DD albo punkt planu, np. \"swarog doctor guard detection - roadmap Binary insight item 1\")"
+
+#: core/server/src/swarog.rs
+msgid "until is longer than 300 characters or has control characters"
+msgstr "until ma więcej niż 300 znaków albo znaki sterujące"
+
+#: core/server/src/swarog.rs
+msgid "until {until} is more than {exception_max_days} days ahead; use a nearer date or a roadmap item"
+msgstr "until {until} jest dalej niż {exception_max_days} dni; podaj bliższą datę albo punkt planu"
+
+#: core/server/src/swarog.rs
+msgid "until {until} is not a valid date (YYYY-MM-DD)"
+msgstr "until {until} nie jest poprawną datą (RRRR-MM-DD)"
+
+#: core/server/src/swarog.rs
+msgid "until must be a date (YYYY-MM-DD) or name a roadmap item (the text must contain \"roadmap\")"
+msgstr "until musi być datą (RRRR-MM-DD) albo nazwą punktu planu (tekst musi zawierać \"roadmap\")"
+
+#: core/server/src/swarog.rs
+msgid "build image {path}: bad {image_manifest}: {why}"
+msgstr "obraz do budowania {path}: niepoprawny {image_manifest}: {why}"
+
+#: core/server/src/swarog.rs
+msgid "the image of a plugin: its {image_manifest} has no plain {what}"
+msgstr "obraz z wtyczki: jego {image_manifest} nie ma zwykłego pola {what}"
+
+#: core/server/src/swarog.rs
+msgid "{rootfs}: {why}"
+msgstr "{rootfs}: {why}"
+
+#: core/server/src/swarog.rs
+msgid "the image of a plugin: {said}"
+msgstr "obraz z wtyczki: {said}"
+
+#: core/server/src/swarog.rs
+msgid "unsquashfs: {why}"
+msgstr "unsquashfs: {why}"
+
+#: core/server/src/swarog.rs
+msgid "[swarog] enable = false: SWARog and the scan are off"
+msgstr "[swarog] enable = false: SWARog i kontrola są wyłączone"
+
+#: core/server/src/swarog.rs
+msgid "this server has no SWARog for this build: no authorized plugin swarog is for this language, and the build image holds none"
+msgstr "ten serwer nie ma SWARoga do tego budowania: żadna dopuszczona wtyczka swarog nie jest dla tego języka, a obraz do budowania go nie zawiera"
+
+#: core/server/src/swarog.rs
+msgid "[[rules]] env sets {cc} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)"
+msgstr "env w [[rules]] samo ustawia {cc}, a SWARog potrzebuje clanga z obrazu (usuń to albo ustaw [swarog] enable = false)"
+
+#: core/server/src/swarog.rs
+msgid "the scan reads x86 code only, and the target is {target}"
+msgstr "kontrola czyta tylko kod x86, a cel to {target}"
+
+#: core/server/src/swarog.rs
+msgid "the build host's own architecture, which is not x86"
+msgstr "architektura samej maszyny budującej, która nie jest x86"
+
+#: core/server/src/swarog.rs
+msgid "the ISA scan named a file the build did not return"
+msgstr "kontrola wymieniła plik, którego budowanie nie zwróciło"
+
+#: core/server/src/swarog.rs
+msgid "[[swarog.exception]] is deprecated and will be removed in a later release: code proven to run only after a CPUID test is accepted without it. It is still honoured for code that cannot be proven; {count} of {count2} entries accepted something in this build."
+msgstr "[[swarog.exception]] jest przestarzałe i zniknie w późniejszym wydaniu: kod, o którym dowiedziono, że rusza tylko po sprawdzeniu procesora (CPUID), jest przyjmowany bez tego. Nadal działa dla kodu, o którym nie da się tego dowieść; w tym budowaniu wpisów, które coś dopuściły, było {count} z {count2}."
+
+#: core/server/src/swarog.rs
+msgid "[[swarog.exception]] {file} (features {features}) is not needed for this target and build; remove it if no other target needs it"
+msgstr "[[swarog.exception]] {file} (rozszerzenia {features}) nie jest potrzebne dla tego celu i budowania; usuń je, jeśli nie potrzebuje go inny cel"
+
+#: core/server/src/swarog.rs
+msgid "{file}: not fully checked: too many branches to follow all of them, so it is not known whether the code runs into bytes that cannot be decoded"
+msgstr "{file}: nie sprawdzono w całości: rozgałęzień jest zbyt wiele, by przejść wszystkie, więc nie wiadomo, czy kod trafia na bajty, których nie da się odczytać"
+
+#: core/server/src/swarog.rs
+msgid "{file}: not fully checked: the code runs into bytes that cannot be decoded ({count}{at}): newer instructions than the decoder knows, or data taken for code; what they need was not checked against the target CPU"
+msgstr "{file}: nie sprawdzono w całości: kod trafia na bajty, których nie da się odczytać ({count}{at}): to instrukcje nowsze, niż zna czytnik, albo dane wzięte za kod; nie sprawdzono, czy docelowy procesor ma to, czego wymagają"
+
+#: core/server/src/swarog.rs
+msgid "{file}: {outside} of {instructions} instructions outside the target ({names})\n"
+msgstr "{file}: instrukcji, których docelowy procesor nie zna: {outside} z {instructions} ({names})\n"
+
+#: core/server/src/swarog.rs
+msgid "  {address} {instruction} needs {needs} in {function}"
+msgstr "  {address} {instruction} wymaga {needs} w {function}"
+
+#: core/server/src/swarog.rs
+msgid ": UNGUARDED ({why})\n"
+msgstr ": BEZ SPRAWDZENIA PROCESORA ({why})\n"
+
+#: core/server/src/swarog.rs
+msgid ": guard UNKNOWN ({why})\n"
+msgstr ": NIE WIADOMO, czy procesor jest sprawdzany ({why})\n"
+
+#: core/server/src/swarog.rs
+msgid ": guard {state} ({why})\n"
+msgstr ": sprawdzenie procesora: {state} ({why})\n"
+
+#: core/server/src/swarog.rs
+msgid "left in inline assembly, as the build reports:\n"
+msgstr "we wstawkach asemblerowych zostało, jak podaje budowanie:\n"
+
+#: core/server/src/swarog.rs
+msgid " in {function}"
+msgstr " w {function}"
+
+#: core/server/src/swarog.rs
+msgid "  {file}{line}{function}{instruction}: {reason}\n"
+msgstr "  {file}{line}{function}{instruction}: {reason}\n"
+
+#: core/server/src/swarog.rs
+msgid "the build reports: tzcnt written in inline assembly was not replaced; it gives another result for 0 on the target CPU: {left}{count}"
+msgstr "budowanie podaje: tzcnt zapisane we wstawce asemblerowej nie zostało zamienione; dla 0 daje na docelowym procesorze inny wynik: {left}{count}"
+
+#: core/server/src/swarog.rs
+msgid "the build reports: {count} place(s) in inline assembly were not understood by SWARog, the first is in {place} ({file}): {reason}"
+msgstr "budowanie podaje: miejsc we wstawkach asemblerowych, których SWARog nie zrozumiał, jest {count}, pierwsze w {place} ({file}): {reason}"
+
+#: core/server/src/swarog.rs
+msgid "code outside functions"
+msgstr "kodzie poza funkcjami"
+
+#: core/server/src/swarog.rs
+msgid "{one} and {other}"
+msgstr "{one} i {other}"
+
+#: core/server/src/swarog.rs
+msgid "double is not exact yet"
+msgstr "double nie jest jeszcze dokładne"
+
+#: core/server/src/swarog.rs
+msgid "set [swarog] x87 = \"exact\" (or SWAROG_X87=exact) for exact float rounding; double is not exact yet"
+msgstr "ustaw [swarog] x87 = \"exact\" (albo SWAROG_X87=exact), żeby float zaokrąglało się dokładnie; double nie jest jeszcze dokładne"
+
+#: core/server/src/swarog.rs
+msgid "set [swarog] x87 = \"exact\" (or SWAROG_X87=exact) once double is supported; double is not exact yet"
+msgstr "ustaw [swarog] x87 = \"exact\" (albo SWAROG_X87=exact), gdy double będzie obsługiwane; na razie double nie jest dokładne"
+
+#: core/server/src/swarog.rs
+msgid "the build reports: {modules} module(s) run {kinds} arithmetic on x87 (80-bit intermediates); low bits may differ from SSE/AVX ({tail})"
+msgstr "budowanie podaje: modułów, które liczą {kinds} na x87 (pośrednie wyniki 80-bitowe), jest {modules}; ostatnie bity mogą się różnić od SSE/AVX ({tail})"
+
+#: core/server/src/swarog.rs
+msgid "left in assembly files, as the build reports:\n"
+msgstr "w plikach asemblera zostało, jak podaje budowanie:\n"
+
+#: core/server/src/swarog.rs
+msgid "  {file}:{line} {instruction}: {reason}\n"
+msgstr "  {file}:{line} {instruction}: {reason}\n"
+
+#: core/server/src/swarog.rs
+msgid "assembly file {file} was not looked at: {reason}\n"
+msgstr "plik asemblera {file} nie został przejrzany: {reason}\n"
+
+#: core/server/src/swarog.rs
+msgid "the build reports: tzcnt written in assembly was not replaced; it gives another result for 0 on the target CPU: {left}{count}"
+msgstr "budowanie podaje: tzcnt zapisane w asemblerze nie zostało zamienione; dla 0 daje na docelowym procesorze inny wynik: {left}{count}"
+
+#: core/server/src/swarog.rs
+msgid "the build reports: {count} assembly file(s) were not looked at by SWARog, the first is {file}: {reason}"
+msgstr "budowanie podaje: plików asemblera, których SWARog nie przejrzał, jest {count}, pierwszy to {file}: {reason}"
+
+#: core/server/src/swarog_hint.rs
+msgid "SWARog can be switched on for this project to replace these instructions (by default a Rust project is only checked)."
+msgstr "Dla tego projektu można włączyć SWARoga, żeby zamienił te instrukcje (domyślnie projekt w Ruście jest tylko sprawdzany)."
+
+#: core/server/src/swarog_hint.rs
+msgid "SWARog can be switched on for this project, but it may not remove all of these instructions."
+msgstr "Dla tego projektu można włączyć SWARoga, ale może nie usunąć wszystkich tych instrukcji."
+
+#: core/server/src/swarog_hint.rs
+msgid "switching SWARog on would not help here."
+msgstr "włączenie SWARoga nic by tu nie dało."
+
+#: core/server/src/swarog_hint.rs
+msgid "The server's Rust build image has no SWARog."
+msgstr "Obraz serwera do budowania w Ruście nie ma SWARoga."
+
+#: core/server/src/swarog_hint.rs
+msgid "This server cannot use SWARog now: {why}."
+msgstr "Ten serwer nie może teraz użyć SWARoga: {why}."
+
+#: core/server/src/swarog_hint.rs
+msgid "The server could not tell whether its Rust build image has SWARog."
+msgstr "Serwer nie zdołał ustalić, czy jego obraz do budowania w Ruście ma SWARoga."
+
+#: core/server/src/swarog_hint.rs
+msgid "SWARog has no replacement for: {features}."
+msgstr "SWARog nie ma czym zastąpić: {features}."
+
+#: core/server/src/swarog_hint.rs
+msgid "For some of the features it is not known whether SWARog replaces them."
+msgstr "O części rozszerzeń nie wiadomo, czy SWARog je zastępuje."
+
+#: core/server/src/swarog_hint.rs
+msgid "Some need an opt-in that changes what the program does: {opt_ins} (see docs/koval-toml.md)."
+msgstr "Część wymaga zgody, która zmienia działanie programu: {opt_ins} (patrz docs/koval-toml.md)."
+
+#: core/server/src/swarog_hint.rs
+msgid "Some are in the precompiled part of the standard library, which SWARog does not reach."
+msgstr "Część leży w skompilowanej wcześniej części biblioteki standardowej, do której SWARog nie sięga."
+
+#: core/server/src/swarog_hint.rs
+msgid "On a CPU without CMOV or SSE2 the precompiled standard library may hold such instructions too, which SWARog does not reach."
+msgstr "Dla procesora bez CMOV lub SSE2 takie instrukcje może mieć także skompilowana wcześniej biblioteka standardowa, do której SWARog nie sięga."
+
+#: core/server/src/swarog_hint.rs
+msgid "There are more places than were examined, so where all of them come from is unknown."
+msgstr "Miejsc jest więcej, niż obejrzano, więc nie wiadomo, skąd pochodzą wszystkie."
+
+#: core/server/src/swarog_hint.rs
+msgid "Part of the result could not be checked, and SWARog does not change that."
+msgstr "Części wyniku nie dało się sprawdzić i SWARog tego nie zmieni."
+
+#: core/server/src/swarog_hint.rs
+msgid "Some are not in Rust functions (C or assembly built with the project, or a #[no_mangle] function): SWARog may not reach them."
+msgstr "Część nie leży w funkcjach Rusta (C lub asembler budowany z projektem albo funkcja #[no_mangle]): SWARog może do nich nie sięgnąć."
+
+#: core/server/src/swarog_hint.rs
+msgid "Some are in code without function names, so where they come from is unknown."
+msgstr "Część leży w kodzie bez nazw funkcji, więc nie wiadomo, skąd pochodzi."
+
+#: core/server/src/swarog_hint.rs
+msgid ""
+"\n"
+"SWARog does not reach prebuilt objects. In .S files it replaces only ordinary instructions and SSE3 to SSE4.2, in inline assembly only blocks of one such instruction, if the build image is new enough.\n"
+"In koval.toml (change the [swarog] table if the project has one):\n"
+msgstr ""
+"\n"
+"SWARog nie sięga do gotowych plików obiektowych. W plikach .S zastępuje tylko zwykłe instrukcje oraz SSE3 do SSE4.2, a we wstawkach asemblerowych tylko bloki z jedną taką instrukcją, jeśli obraz budowania jest dość nowy.\n"
+"W koval.toml (jeśli projekt ma tabelę [swarog], zmień ją):\n"
+
+#: core/server/src/swarog_hint.rs
+msgid ""
+"\n"
+"Or for one build: koval build <project> {option}"
+msgstr ""
+"\n"
+"Albo dla jednego budowania: koval build <project> {option}"
+
+#: core/server/src/swarog_hint.rs
+msgid ""
+"\n"
+"What remains outside the target stays a warning; if SWARog refuses an instruction, the build fails (KV-B0003) and you can take these lines out again."
+msgstr ""
+"\n"
+"Co zostanie poza celem, pozostanie ostrzeżeniem; jeśli SWARog odmówi zamiany instrukcji, budowanie się nie uda (KV-B0003) i możesz te wiersze usunąć."
+
+#: core/server/src/swarog_hint.rs
+msgid ""
+"\n"
+"If instructions outside the target remain after that, the job fails (KV-B0002)."
+msgstr ""
+"\n"
+"Jeśli i wtedy zostaną instrukcje, których cel nie zna, zlecenie się nie uda (KV-B0002)."
+
+#: core/server/src/timetravel.rs
+msgid "{code}: koval.toml [time_travel]: {what}"
+msgstr "{code}: koval.toml [time_travel]: {what}"
+
+#: core/server/src/timetravel.rs
+msgid "at: {given} is neither a preset ({names}) nor a UTC timestamp of the form 2038-01-19T03:14:00Z"
+msgstr "at: {given} nie jest ani znaną nazwą ({names}), ani czasem UTC w postaci 2038-01-19T03:14:00Z"
+
+#: core/server/src/timetravel.rs
+msgid "at: {given}: {why}"
+msgstr "at: {given}: {why}"
+
+#: core/server/src/timetravel.rs
+msgid "at: {text} is outside the supported range 2000-01-01T00:00:00Z .. 2199-12-31T23:59:59Z"
+msgstr "at: {text} jest poza zakresem 2000-01-01T00:00:00Z .. 2199-12-31T23:59:59Z"
+
+#: core/server/src/timetravel.rs
+msgid "run: the first element must be the file name of a program the build returns (no '/', not starting with '.'), not {given}"
+msgstr "run: pierwszy element musi być nazwą pliku programu, który zwraca budowanie (bez „/” i bez „.” na początku), a nie {given}"
+
+#: core/server/src/timetravel.rs
+msgid "run: at most {max_args} elements"
+msgstr "run: najwyżej {max_args} elementów"
+
+#: core/server/src/timetravel.rs
+msgid "run: arguments are at most {max_arg_bytes} bytes without control characters: {given}"
+msgstr "run: argumenty mają najwyżej {max_arg_bytes} bajtów i nie zawierają znaków sterujących: {given}"
+
+#: core/server/src/timetravel.rs
+msgid "at: between 1 and {max_instants} instants"
+msgstr "at: od 1 do {max_instants} chwil"
+
+#: core/server/src/timetravel.rs
+msgid "at: {at} is listed twice"
+msgstr "at: {at} podano dwa razy"
+
+#: core/server/src/timetravel.rs
+msgid "on_failure: expected \"error\" or \"warn\", not {given}"
+msgstr "on_failure: może być \"error\" albo \"warn\", nie {given}"
+
+#: core/server/src/timetravel.rs
+msgid "timeout_secs: between 1 and {max_timeout}"
+msgstr "timeout_secs: od 1 do {max_timeout}"
+
+#: core/server/src/timetravel.rs
+msgid "{code}: [time_travel] runs the built program in the build VM, which cannot execute target {target}"
+msgstr "{code}: [time_travel] uruchamia zbudowany program w maszynie budującej, a ta nie wykona programu dla celu {target}"
+
+#: core/server/src/timetravel.rs
+msgid "expected {runs} result lines, got {count}"
+msgstr "miało być {runs} wierszy wyniku, a jest {count}"
+
+#: core/server/src/timetravel.rs
+msgid "bad result line {count}"
+msgstr "niepoprawny wiersz wyniku {count}"
+
+#: core/server/src/timetravel.rs
+msgid "result line {count} has index {given}"
+msgstr "wiersz wyniku {count} ma numer {given}"
+
+#: core/server/src/timetravel.rs
+msgid "bad status on line {count}"
+msgstr "niepoprawny stan w wierszu {count}"
+
+#: core/server/src/timetravel.rs
+msgid "bad status on line {count}: {given}"
+msgstr "niepoprawny stan w wierszu {count}: {given}"
+
+#: core/server/src/timetravel.rs
+msgid "timed out"
+msgstr "przekroczył czas"
+
+#: core/server/src/timetravel.rs
+msgid "exit status {exit_status} (signal {text})"
+msgstr "kod wyjścia {exit_status} (sygnał {text})"
+
+#: core/server/src/timetravel.rs
+msgid "exit status {exit_status}"
+msgstr "kod wyjścia {exit_status}"
+
+#: core/server/src/timetravel.rs
+msgid "{label} ({at}): {what}"
+msgstr "{label} ({at}): {what}"
+
+#: core/server/src/timetravel.rs
+msgid "{label}: {what}"
+msgstr "{label}: {what}"
+
+#: core/server/src/timetravel.rs
+msgid "{code}: time-travel test of `{cmd}`: incomplete results"
+msgstr "{code}: próba zegara dla `{cmd}`: niepełne wyniki"
+
+#: core/server/src/timetravel.rs
+msgid "{code}: time-travel test of `{cmd}`: the guest clock could not be set to {label} ({at}); no verdict"
+msgstr "{code}: próba zegara dla `{cmd}`: zegara maszyny nie dało się ustawić na {label} ({at}); brak rozstrzygnięcia"
+
+#: core/server/src/timetravel.rs
+msgid "{code}: time-travel test: `{cmd}` stopped on an illegal instruction (SIGILL) at the real time; the build host's CPU probably lacks features of the target CPU. No verdict about the clock."
+msgstr "{code}: próba zegara: `{cmd}` zatrzymał się na nieznanej instrukcji (SIGILL) już przy prawdziwym czasie; procesor maszyny budującej pewnie nie ma rozszerzeń procesora docelowego. O zegarze nic nie wiadomo."
+
+#: core/server/src/timetravel.rs
+msgid "{code}: time-travel test: `{cmd}` already fails at the real time, so failures at other instants say nothing about the clock ({all}). See the job log."
+msgstr "{code}: próba zegara: `{cmd}` zawodzi już przy prawdziwym czasie, więc błędy w innych chwilach nic nie mówią o zegarze ({all}). Patrz log zlecenia."
+
+#: core/server/src/timetravel.rs
+msgid "{code}: clock-dependent failure: `{cmd}` passes at the real time but fails with the clock set to {times}. All runs: {all}. See the job log."
+msgstr "{code}: błąd zależny od zegara: `{cmd}` działa przy prawdziwym czasie, a zawodzi z zegarem ustawionym na {times}. Wszystkie próby: {all}. Patrz log zlecenia."
+
+#: core/server/src/timetravel.rs
+msgid "{code}: time-travel test of `{run}`: the guest reported no results (is `{program}` among the returned programs?). See the job log."
+msgstr "{code}: próba zegara dla `{run}`: maszyna nie podała wyników (czy `{program}` jest wśród zwróconych programów?). Patrz log zlecenia."
+
+#: core/server/src/timetravel.rs
+msgid "{code}: time-travel results rejected (not a small regular file)"
+msgstr "{code}: odrzucono wyniki próby zegara (to nie jest mały zwykły plik)"
+
+#: core/server/src/timetravel.rs
+msgid "{code}: time-travel results: {why}"
+msgstr "{code}: wyniki próby zegara: {why}"
+
+#: core/server/src/timetravel.rs
+msgid "{code}: time-travel test of `{run}`: results rejected: {why}. See the job log."
+msgstr "{code}: próba zegara dla `{run}`: odrzucono wyniki: {why}. Patrz log zlecenia."
+
+#: core/server/src/timetravel.rs
+msgid "{code}: time-travel test: no report"
+msgstr "{code}: próba zegara: brak sprawozdania"
+
+#: core/server/src/tool_words.rs
+msgid "it needs {feature} and has no replacement in assembly yet"
+msgstr "wymaga {feature} i nie ma jeszcze zamiennika w asemblerze"
+
+#: core/server/src/tool_words.rs
+msgid "it is written as raw bytes"
+msgstr "jest zapisana jako surowe bajty"
+
+#: core/server/src/tool_words.rs
+msgid "it is written as rep bsr"
+msgstr "jest zapisana jako rep bsr"
+
+#: core/server/src/tool_words.rs
+msgid "without tzcnt the processor runs it as bsf"
+msgstr "procesor bez tzcnt wykonuje ją jako bsf"
+
+#: core/server/src/tool_words.rs
+msgid "it is not in a section of code"
+msgstr "nie leży w sekcji z kodem"
+
+#: core/server/src/tool_words.rs
+msgid "the section is writable: the code may change itself"
+msgstr "sekcja jest zapisywalna: kod może sam się zmieniać"
+
+#: core/server/src/tool_words.rs
+msgid "the code runs in another processor mode than the file"
+msgstr "kod działa w innym trybie procesora niż plik"
+
+#: core/server/src/tool_words.rs
+msgid "the bytes before it may be a prefix of it"
+msgstr "bajty przed nią mogą być jej przedrostkiem"
+
+#: core/server/src/tool_words.rs
+msgid "it has a prefix"
+msgstr "ma przedrostek"
+
+#: core/server/src/tool_words.rs
+msgid "the unwind information is written as raw bytes (.cfi_escape)"
+msgstr "informacje o zwijaniu stosu są zapisane jako surowe bajty (.cfi_escape)"
+
+#: core/server/src/tool_words.rs
+msgid "its address is in a table: a handler of faults may look for it"
+msgstr "jej adres jest w tablicy: może jej szukać obsługa błędów procesora"
+
+#: core/server/src/tool_words.rs
+msgid "LLVM's assembler does not accept it"
+msgstr "asembler LLVM jej nie przyjmuje"
+
+#: core/server/src/tool_words.rs
+msgid "the file is too large"
+msgstr "plik jest za duży"
+
+#: core/server/src/tool_words.rs
+msgid "the assembler option {option} is not known here"
+msgstr "opcja asemblera {option} nie jest tu znana"
+
+#: core/server/src/tool_words.rs
+msgid "it took too long"
+msgstr "trwało to za długo"
+
+#: core/server/src/tool_words.rs
+msgid "it needs too much memory"
+msgstr "potrzeba na to za dużo pamięci"
+
+#: core/server/src/tool_words.rs
+msgid "reading it failed inside LLVM"
+msgstr "czytanie zawiodło wewnątrz LLVM"
+
+#: core/server/src/tool_words.rs
+msgid "it needs {feature}"
+msgstr "wymaga {feature}"
+
+#: core/server/src/tool_words.rs
+msgid "some of its forms need {feature}"
+msgstr "niektóre jej postacie wymagają {feature}"
+
+#: core/server/src/tool_words.rs
+msgid "it is lzcnt on newer processors and bsr on this one"
+msgstr "na nowszych procesorach to lzcnt, a na tym bsr"
+
+#: core/server/src/tool_words.rs
+msgid "it gives another result for 0 than tzcnt"
+msgstr "dla 0 daje inny wynik niż tzcnt"
+
+#: core/server/src/tool_words.rs
+msgid "compilers write it for both"
+msgstr "kompilatory zapisują tak jedno i drugie"
+
+#: core/server/src/tool_words.rs
+msgid "it has no replacement in inline assembly"
+msgstr "nie ma zamiennika we wstawkach asemblerowych"
+
+#: core/server/src/tool_words.rs
+msgid "assembly outside functions is not changed"
+msgstr "asembler poza funkcjami nie jest zmieniany"
+
+#: core/server/src/tool_words.rs
+msgid "not read: raw bytes in the code ({what})"
+msgstr "nie odczytano: surowe bajty w kodzie ({what})"
+
+#: core/server/src/tool_words.rs
+msgid "not read: {what}"
+msgstr "nie odczytano: {what}"
+
+#: core/server/src/tool_words.rs
+msgid "the block has more than one instruction"
+msgstr "blok ma więcej niż jedną instrukcję"
+
+#: core/server/src/tool_words.rs
+msgid "its text has more than an instruction and operands"
+msgstr "w tekście jest więcej niż instrukcja i jej argumenty"
+
+#: core/server/src/tool_words.rs
+msgid "it computes an address in its text"
+msgstr "oblicza w tekście adres"
+
+#: core/server/src/tool_words.rs
+msgid "its operand {operand} is not read here"
+msgstr "jej argumentu {operand} nie da się tu odczytać"
+
+#: core/server/src/tool_words.rs
+msgid "it names a register or an address itself: {what}"
+msgstr "sama nazywa rejestr albo adres: {what}"
+
+#: core/server/src/tool_words.rs
+msgid "the block may leave through a jump or an exception"
+msgstr "z bloku można wyjść skokiem albo wyjątkiem"
+
+#: core/server/src/tool_words.rs
+msgid "the block may leave through a jump"
+msgstr "z bloku można wyjść skokiem"
+
+#: core/server/src/tool_words.rs
+msgid "pointers are shorter than registers (x32)"
+msgstr "wskaźniki są krótsze niż rejestry (x32)"
+
+#: core/server/src/tool_words.rs
+msgid "a pointer into another segment"
+msgstr "wskaźnik do innego segmentu"
+
+#: core/server/src/tool_words.rs
+msgid "the function is naked"
+msgstr "to funkcja „naked”, bez wstępu i zakończenia"
+
+#: core/server/src/tool_words.rs
+msgid "its constraints have alternatives"
+msgstr "jej ograniczenia mają warianty"
+
+#: core/server/src/tool_words.rs
+msgid "the block has more than one result"
+msgstr "blok ma więcej niż jeden wynik"
+
+#: core/server/src/tool_words.rs
+msgid "the type of an operand is not known"
+msgstr "nie jest znany typ argumentu"
+
+#: core/server/src/tool_words.rs
+msgid "an operand is tied to memory"
+msgstr "argument jest związany z pamięcią"
+
+#: core/server/src/tool_words.rs
+msgid "operand {number} does not appear in the text"
+msgstr "argument {number} nie występuje w tekście"
+
+#: core/server/src/tool_words.rs
+msgid "the text names an operand that does not exist"
+msgstr "tekst nazywa argument, którego nie ma"
+
+#: core/server/src/tool_words.rs
+msgid "the instruction does not write the result of the block"
+msgstr "instrukcja nie zapisuje wyniku bloku"
+
+#: core/server/src/tool_words.rs
+msgid "the result may be in memory"
+msgstr "wynik może leżeć w pamięci"
+
+#: core/server/src/tool_words.rs
+msgid "the type of the result is not an integer register"
+msgstr "typ wyniku to nie rejestr liczb całkowitych"
+
+#: core/server/src/tool_words.rs
+msgid "the instruction leaves a part of the result unwritten"
+msgstr "instrukcja zostawia część wyniku niezapisaną"
+
+#: core/server/src/tool_words.rs
+msgid "an immediate where the instruction has none"
+msgstr "stała tam, gdzie instrukcja jej nie przyjmuje"
+
+#: core/server/src/tool_words.rs
+msgid "an address in the text that is not read here"
+msgstr "adres w tekście, którego nie da się tu odczytać"
+
+#: core/server/src/tool_words.rs
+msgid "an address of another size than a pointer"
+msgstr "adres o innej wielkości niż wskaźnik"
+
+#: core/server/src/tool_words.rs
+msgid "the size of the memory operand is another one than the instruction's"
+msgstr "argument w pamięci ma inną wielkość niż w tej instrukcji"
+
+#: core/server/src/tool_words.rs
+msgid "the instruction reads a register that nothing was put into"
+msgstr "instrukcja czyta rejestr, do którego nic nie wpisano"
+
+#: core/server/src/tool_words.rs
+msgid "a general register was expected"
+msgstr "powinien tu być rejestr ogólny"
+
+#: core/server/src/tool_words.rs
+msgid "a memory operand that is not read here"
+msgstr "argument w pamięci, którego nie da się tu odczytać"
+
+#: core/server/src/tool_words.rs
+msgid "the memory operand has another size than the instruction"
+msgstr "argument w pamięci ma inną wielkość niż instrukcja"
+
+#: core/server/src/tool_words.rs
+msgid "an operand that is not a register"
+msgstr "argument, który nie jest rejestrem"
+
+#: core/server/src/tool_words.rs
+msgid "the type of an operand is not an integer register"
+msgstr "typ argumentu to nie rejestr liczb całkowitych"
+
+#: core/server/src/tool_words.rs
+msgid "the text names a register of {bits} bits, the instruction reads {wanted}"
+msgstr "tekst nazywa rejestr o {bits} bitach, a instrukcja czyta {wanted}"
+
+#: core/server/src/tool_words.rs
+msgid "the instruction reads more bits than the operand has"
+msgstr "instrukcja czyta więcej bitów, niż ma argument"
+
+#: core/server/src/tool_words.rs
+msgid "the operand may be in memory and has another size than the instruction"
+msgstr "argument może leżeć w pamięci i ma inną wielkość niż instrukcja"
+
+#: core/server/src/tool_words.rs
+msgid "the immediate operand is not a known constant"
+msgstr "stały argument nie jest znaną stałą"
+
+#: core/server/src/tool_words.rs
+msgid "the immediate operand does not fit into a byte"
+msgstr "stały argument nie mieści się w bajcie"
+
+#: core/server/src/tool_words.rs
+msgid "the size of the instruction is not known"
+msgstr "nie jest znana wielkość instrukcji"
+
+#: core/server/src/tool_words.rs
+msgid "the size in the name is another one than the register's"
+msgstr "wielkość w nazwie jest inna niż wielkość rejestru"
+
+#: core/server/src/tool_words.rs
+msgid "the instruction has no form of this size"
+msgstr "instrukcja nie ma postaci tej wielkości"
+
+#: core/server/src/tool_words.rs
+msgid "the instruction has another number of operands"
+msgstr "instrukcja ma inną liczbę argumentów"
+
+#: core/server/src/tool_words.rs
+msgid "the instruction needs a memory operand"
+msgstr "instrukcja wymaga argumentu w pamięci"
+
+#: core/server/src/tool_words.rs
+msgid "an xmm operand that is not a register"
+msgstr "argument xmm, który nie jest rejestrem"
+
+#: core/server/src/tool_words.rs
+msgid "the text names a register of another size"
+msgstr "tekst nazywa rejestr innej wielkości"
+
+#: core/server/src/tool_words.rs
+msgid "the type of an operand is not a vector of 128 bits"
+msgstr "typ argumentu to nie wektor o 128 bitach"
+
+#: core/server/src/tool_words.rs
+msgid "the target has no SSE2"
+msgstr "cel nie ma SSE2"
+
+#: core/server/src/tool_words.rs
+msgid "this file has no CPU feature test at all"
+msgstr "ten plik nigdzie nie sprawdza, co umie procesor"
+
+#: core/server/src/tool_words.rs
+msgid "the analysis calls this guarded on evidence the server does not accept"
+msgstr "analiza uznaje to za zabezpieczone, ale na podstawie, której serwer nie przyjmuje"
+
+#: core/server/src/tool_words.rs
+msgid "no proof was made"
+msgstr "nie zrobiono dowodu"
+
+#: core/server/src/tool_words.rs
+msgid "an object file is not linked: its branches lead nowhere yet"
+msgstr "plik obiektowy nie jest złączony: jego skoki nigdzie jeszcze nie prowadzą"
+
+#: core/server/src/tool_words.rs
+msgid "parts of this file could not be read, so no proof covers all of it"
+msgstr "części tego pliku nie dało się odczytać, więc żaden dowód nie obejmuje całości"
+
+#: core/server/src/tool_words.rs
+msgid "code with another calling convention (Go, Haskell) is not analysed"
+msgstr "kod z inną konwencją wywołań (Go, Haskell) nie jest analizowany"
+
+#: core/server/src/tool_words.rs
+msgid "no known function of this file runs cpuid"
+msgstr "żadna znana funkcja tego pliku nie używa cpuid"
+
+#: core/server/src/tool_words.rs
+msgid "no known function of this file runs cpuid: its ifunc resolvers test nothing, or take the CPU features from another module (as glibc's do)"
+msgstr "żadna znana funkcja tego pliku nie używa cpuid: jego funkcje wybierające ifunc niczego nie sprawdzają albo biorą cechy procesora z innego modułu (tak jak w glibc)"
+
+#: core/server/src/tool_words.rs
+msgid "the CPU feature tests of this file are too large to analyse"
+msgstr "kod sprawdzający procesor jest w tym pliku za duży, by go przeanalizować"
+
+#: core/server/src/tool_words.rs
+msgid "{function} is exported: any module can call it"
+msgstr "{function} jest eksportowana: może ją wywołać dowolny moduł"
+
+#: core/server/src/tool_words.rs
+msgid "the ifunc resolver {resolver} takes the address of {function}, but what it returns cannot be followed"
+msgstr "funkcja wybierająca ifunc {resolver} pobiera adres {function}, ale nie da się prześledzić, co zwraca"
+
+#: core/server/src/tool_words.rs
+msgid "the address of {function} is taken: it may be called through a pointer"
+msgstr "pobrano adres {function}: można ją wywołać przez wskaźnik"
+
+#: core/server/src/tool_words.rs
+msgid "code outside every known function"
+msgstr "kod poza wszystkimi znanymi funkcjami"
+
+#: core/server/src/tool_words.rs
+msgid "this instruction starts inside another one: a branch leads into the middle of an instruction, or data is decoded as code"
+msgstr "ta instrukcja zaczyna się wewnątrz innej: skok prowadzi w środek instrukcji albo dane odczytano jako kod"
+
+#: core/server/src/tool_words.rs
+msgid "the analysis found no path to this code"
+msgstr "analiza nie znalazła drogi do tego kodu"
+
+#: core/server/src/tool_words.rs
+msgid "the condition is never true in this file"
+msgstr "warunek w tym pliku nigdy nie jest spełniony"
+
+#: core/server/src/tool_words.rs
+msgid "no CPUID bit is known for this feature"
+msgstr "dla tej cechy nie jest znany bit CPUID"
+
+#: core/server/src/tool_words.rs
+msgid "the tests on the way prove {proven}, not {wanted}"
+msgstr "sprawdzenia po drodze dowodzą {proven}, a nie {wanted}"
+
+#: core/server/src/tool_words.rs
+msgid "the ifunc resolver {resolver} returns it without a test of {feature}"
+msgstr "funkcja wybierająca ifunc {resolver} zwraca ją bez sprawdzenia {feature}"
+
+#: core/server/src/tool_words.rs
+msgid "reached from {place} without a test of {feature}"
+msgstr "da się tu dojść z {place} bez sprawdzenia {feature}"
+
+#: core/server/src/tool_words.rs
+msgid "no call to this function was found"
+msgstr "nie znaleziono wywołania tej funkcji"
+
+#: core/server/src/tool_words.rs
+msgid "runs {needs} instructions after a test of {tested}, which this target passes"
+msgstr "wykonuje instrukcje {needs} po sprawdzeniu {tested}, a ten procesor to sprawdzenie przechodzi"
+
+#: core/server/src/tool_words.rs
+msgid "runs {needs} instructions after a test of {tested}"
+msgstr "wykonuje instrukcje {needs} po sprawdzeniu {tested}"
+
+#: core/server/src/tool_words.rs
+msgid "the guard of {needs} code does not test that the operating system saves the registers (OSXSAVE and XGETBV)"
+msgstr "sprawdzenie przed kodem {needs} nie pyta, czy system operacyjny zachowuje rejestry (OSXSAVE i XGETBV)"
+
+#: core/server/src/tool_words.rs
+msgid "too complex to analyse"
+msgstr "zbyt złożone, by to przeanalizować"
+
+#: core/server/src/tool_words.rs
+msgid "undecodable bytes at {address}"
+msgstr "nieczytelne bajty pod {address}"
+
+#: core/server/src/tool_words.rs
+msgid "indirect jump at {address}"
+msgstr "skok pośredni pod {address}"
+
+#: core/server/src/tool_words.rs
+msgid "{file}: a malformed x86 ELF file cannot be scanned"
+msgstr "{file}: uszkodzonego pliku ELF x86 nie da się sprawdzić"
+
+#: core/server/src/tool_words.rs
+msgid "{file}: the file cannot be scanned in full: code branches to {address}, in an area not marked executable"
+msgstr "{file}: pliku nie da się sprawdzić w całości: kod skacze pod {address}, do obszaru nieoznaczonego jako wykonywalny"
+
+#: core/server/src/tool_words.rs
+msgid "{file}: the file cannot be scanned in full: {why}"
+msgstr "{file}: pliku nie da się sprawdzić w całości: {why}"
+
+#: core/server/src/tool_words.rs
+msgid "{file}: too large to scan"
+msgstr "{file}: za duży, by go sprawdzić"
+
+#: core/server/src/tool_words.rs
+msgid "{file}: member {name} holds link-time-optimisation code, which cannot be scanned (build without LTO)"
+msgstr "{file}: człon {name} zawiera kod do optymalizacji przy łączeniu, którego nie da się sprawdzić (buduj bez LTO)"
+
+#: core/server/src/tool_words.rs
+msgid "{file}: member {name} is not an x86 object file that can be scanned"
+msgstr "{file}: człon {name} nie jest plikiem obiektowym x86, który da się sprawdzić"
+
+#: core/server/src/tool_words.rs
+msgid "the time limit for all files was reached"
+msgstr "skończył się czas na wszystkie pliki razem"
+
+#: core/server/src/tool_words.rs
+msgid "the analysis and the scan disagree"
+msgstr "analiza i kontrola nie zgadzają się ze sobą"
+
+#: core/server/src/tool_words.rs
+msgid "the findings of all files together are too long"
+msgstr "wyniki dla wszystkich plików razem są za długie"
+
+#: core/server/src/tool_words.rs
+msgid "the analysis did not finish in {seconds} s"
+msgstr "analiza nie skończyła się w {seconds} s"
+
+#: core/server/src/tool_words.rs
+msgid "the analysis printed too much"
+msgstr "analiza wypisała za dużo"
+
+#: core/server/src/tool_words.rs
+msgid "the analysis printed no valid result"
+msgstr "analiza nie dała poprawnego wyniku"
+
+#: core/server/src/tool_words.rs
+msgid "the analysis failed"
+msgstr "analiza zawiodła"
+
+#: core/server/src/tool_words.rs
+msgid "the analysis failed ({status})"
+msgstr "analiza zawiodła ({status})"
+
+#: core/server/src/tool_words.rs
+msgid "the job was cancelled"
+msgstr "zlecenie anulowano"
+
+#: core/server/src/tool_words.rs
+msgid "the scanner gave no proof"
+msgstr "skaner nie dał dowodu"
+
+#: core/server/src/tool_words.rs
+msgid "build timed out after {seconds} s"
+msgstr "budowanie nie skończyło się w {seconds} s"
+
+#: core/server/src/tool_words.rs
+msgid "build cancelled"
+msgstr "budowanie anulowano"
+
+#: core/server/src/tool_words.rs
+msgid "build output rejected: REJECTED: {what}"
+msgstr "odrzucono wynik budowania: REJECTED: {what}"
+
+#: core/server/src/tool_words.rs
+msgid "KV-B0011: the source with its submodules and dependencies is larger than this server allows ({mib} MiB, {files} files); the administrator can raise {setting}"
+msgstr "KV-B0011: źródło z podmodułami i zależnościami jest większe, niż pozwala ten serwer ({mib} MiB, plików: {files}); administrator może podnieść {setting}"
+
+#: core/server/src/tool_words.rs
+msgid "KV-B0011: fetching the source with its submodules and dependencies took longer than {seconds} s; the administrator can raise KOVAL_FETCH_TIMEOUT_SECS"
+msgstr "KV-B0011: pobieranie źródła z podmodułami i zależnościami trwało dłużej niż {seconds} s; administrator może podnieść KOVAL_FETCH_TIMEOUT_SECS"
+
+#: core/server/src/tool_words.rs
+msgid "KV-I0001: the server is low on disk space: this needs {needed} MiB free, {reserve} of them as a reserve ({setting}); tell the administrator"
+msgstr "KV-I0001: na serwerze brakuje miejsca na dysku: potrzeba {needed} MiB wolnych, z tego {reserve} jako rezerwa ({setting}); powiedz o tym administratorowi"
+
+#: core/server/src/tool_words.rs
+msgid "sandbox not configured: {name} must point to an existing file"
+msgstr "piaskownica nie jest skonfigurowana: {name} musi wskazywać istniejący plik"
+
+#: core/server/src/tool_words.rs
+msgid "the returned files could not be checked: {why}"
+msgstr "zwróconych plików nie dało się sprawdzić: {why}"
+
+#: core/server/src/unread.rs
+msgid "{file} ({reason})"
+msgstr "{file} ({reason})"
+
+#: core/server/src/unread.rs
+msgid ", and {more} more"
+msgstr ", i jeszcze {more}"
+
+#: core/server/src/unread.rs
+msgid "{count} returned file(s) that can be run or unpacked were not read by the ISA scan, so they were not checked against the target CPU: {named}{more} (see swarog.unread)"
+msgstr "plików do uruchomienia lub rozpakowania, których kontrola nie czytała, jest {count}; nie sprawdzono więc, czy pasują do docelowego procesora: {named}{more} (patrz swarog.unread)"
+
+#: core/server/src/unread.rs
+msgid "script"
+msgstr "skrypt"
+
+#: core/server/src/unread.rs
+msgid "x86 program the scan could not read"
+msgstr "program x86, którego kontrola nie mogła odczytać"
+
+#: core/server/src/unread.rs
+msgid "ELF for {machine_name}"
+msgstr "ELF dla {machine_name}"
+
+#: core/server/src/unread.rs
+msgid "ELF with a cut header"
+msgstr "ELF z uciętym nagłówkiem"
+
+#: core/server/src/unread.rs
+msgid "static library the scan could not read"
+msgstr "biblioteka statyczna, której kontrola nie mogła odczytać"
+
+#: core/server/src/unread.rs
+msgid "empty library"
+msgstr "pusta biblioteka"
+
+#: core/server/src/unread.rs
+msgid "program for another system"
+msgstr "program dla innego systemu"
+
+#: core/server/src/unread.rs
+msgid "archive"
+msgstr "archiwum"
+
+#: core/server/src/unread.rs
+msgid "executable file"
+msgstr "plik wykonywalny"
+
+#: core/server/src/unread.rs
+msgid "header"
+msgstr "plik nagłówkowy"
+
+#: core/server/src/unread.rs
+msgid "text or data"
+msgstr "tekst lub dane"
+
+#: core/server/src/unread.rs
+msgid "machine {m}"
+msgstr "maszyny {m}"
+
+#: core/server/src/worker.rs
+msgid "internal server error"
+msgstr "wewnętrzny błąd serwera"
+
+#: core/server/src/worker.rs
+msgid "internal error: cannot record the commit: {e}"
+msgstr "błąd wewnętrzny: nie można zapisać zatwierdzenia: {e}"
+
+#: core/server/src/worker.rs
+msgid "internal error: the job plan has no cache key"
+msgstr "błąd wewnętrzny: plan zlecenia nie ma klucza pamięci podręcznej"
+
+#: core/server/src/worker.rs
+msgid "cannot hash the artifact for provenance: {e}"
+msgstr "nie można obliczyć skrótu wyniku do podpisanego zaświadczenia: {e}"
+
+#: core/server/src/worker.rs
+msgid "internal error: the plugins of the job cannot be read: {e}"
+msgstr "błąd wewnętrzny: nie można odczytać wtyczek zlecenia: {e}"
+
+#: core/server/src/worker.rs
+msgid "KOVAL_PROVENANCE_REQUIRED is set but the server has no provenance signing keys"
+msgstr "ustawiono KOVAL_PROVENANCE_REQUIRED, a serwer nie ma kluczy do podpisywania"
+
+#: core/server/src/worker.rs
+msgid "provenance signing failed: {e}"
+msgstr "podpisanie zaświadczenia nie powiodło się: {e}"
+
+#: core/server/src/worker.rs
+msgid "builds without the Firecracker sandbox are not scanned"
+msgstr "budowania bez piaskownicy Firecracker nie są sprawdzane"
+
+#: core/server/src/worker.rs
+msgid "some returned code was not fully checked (see swarog.warnings)"
+msgstr "części zwróconego kodu nie sprawdzono w całości (patrz swarog.warnings)"
+
+#: core/server/src/worker.rs
+msgid "some returned files that can be run or unpacked were not read (see swarog.unread)"
+msgstr "niektórych zwróconych plików do uruchomienia lub rozpakowania nie przeczytano (patrz swarog.unread)"
+
+#: core/server/src/worker.rs
+msgid "nothing was checked against the target CPU: {why}"
+msgstr "niczego nie porównano z docelowym procesorem: {why}"
+
+#: core/server/src/worker.rs
+msgid "{code}: SWARog cannot be applied: builds without the Firecracker sandbox have no plugin"
+msgstr "{code}: nie można użyć SWARoga: budowania bez piaskownicy Firecracker go nie mają"
+
+#: core/server/src/worker.rs
+msgid "{code}: SWARog cannot be applied: {why}"
+msgstr "{code}: nie można użyć SWARoga: {why}"
+
+#: core/server/src/worker.rs
+msgid "Failed to create fetch directory: {why}"
+msgstr "Nie udało się utworzyć katalogu na pobrane pliki: {why}"
+
+#: core/server/src/worker.rs
+msgid "wants every file scanned that can be run or unpacked"
+msgstr "wymagają sprawdzenia każdego pliku, który można uruchomić lub rozpakować"
+
+#: core/server/src/worker.rs
+msgid "requires a scanner for x86 programs"
+msgstr "wymagają skanera dla programów x86"
+
+#: core/server/src/worker.rs
+msgid "{code}: the policy of this server {policy}: {warning}"
+msgstr "{code}: zasady tego serwera {policy}: {warning}"
+
+#: core/server/src/worker.rs
+msgid "Failed to create metadata directory: {why}"
+msgstr "Nie udało się utworzyć katalogu na dane zlecenia: {why}"
+
+#: core/server/src/worker.rs
+msgid "Failed to write hardware profile: {why}"
+msgstr "Nie udało się zapisać profilu sprzętu: {why}"
+
+#: core/server/src/worker.rs
+msgid "ISA scan failed: {why}"
+msgstr "Kontrola instrukcji nie powiodła się: {why}"
+
+#: core/server/src/worker.rs
+msgid "enable = true: built with SWARog"
+msgstr "enable = true: zbudowano ze SWARogiem"
+
+#: core/server/src/worker.rs
+msgid ""
+"{code}: the binaries built with SWARog still contain instructions the target CPU cannot execute (vector code in assembly files, most inline assembly and prebuilt objects are not lowered); set [swarog] on_violation = \"warn\" to accept:\n"
+"{text}{note}"
+msgstr ""
+"{code}: programy zbudowane ze SWARogiem nadal mają instrukcje, których docelowy procesor nie wykona (kod wektorowy w plikach asemblera, większość wstawek asemblerowych i gotowe pliki obiektowe nie są zamieniane); żeby to przyjąć, ustaw [swarog] on_violation = \"warn\":\n"
+"{text}{note}"
+
+#: core/server/src/worker.rs
+msgid ""
+"instructions outside the target remain after SWARog:\n"
+"{text}"
+msgstr ""
+"po użyciu SWARoga zostały instrukcje, których docelowy procesor nie zna:\n"
+"{text}"
+
+#: core/server/src/worker.rs
+msgid "scan only: no verdict"
+msgstr "tylko kontrola: bez rozstrzygnięcia"
+
+#: core/server/src/worker.rs
+msgid "every instruction outside the target is guarded by CPUID: SWARog not needed"
+msgstr "każda instrukcja, której docelowy procesor nie zna, rusza tylko po sprawdzeniu procesora (CPUID): SWARog niepotrzebny"
+
+#: core/server/src/worker.rs
+msgid "scan clean: SWARog not needed"
+msgstr "kontrola nic nie znalazła: SWARog niepotrzebny"
+
+#: core/server/src/worker.rs
+msgid "scan only: instructions outside the target, SWARog not enabled"
+msgstr "tylko kontrola: są instrukcje, których docelowy procesor nie zna, a SWARog nie jest włączony"
+
+#: core/server/src/worker.rs
+msgid "; otherwise add [swarog] enable = \"auto\" to koval.toml"
+msgstr "; w przeciwnym razie dodaj [swarog] enable = \"auto\" do koval.toml"
+
+#: core/server/src/worker.rs
+msgid ""
+"the artifact contains instructions the target CPU cannot execute, and no CPUID guard could be proven for them. This is fine if they run only after a CPUID check{advice}:\n"
+"{text}"
+msgstr ""
+"wynik zawiera instrukcje, których docelowy procesor nie wykona, i nie udało się dowieść, że program najpierw sprawdza procesor (CPUID). Jeśli ruszają tylko po takim sprawdzeniu, wszystko jest w porządku{advice}:\n"
+"{text}"
+
+#: core/server/src/worker.rs
+msgid "PGO jobs are not rebuilt with SWARog under enable = \"auto\" (set enable = true)"
+msgstr "przy enable = \"auto\" zlecenia PGO nie są budowane ponownie ze SWARogiem (ustaw enable = true)"
+
+#: core/server/src/worker.rs
+msgid "auto: the plain build had instructions outside the target; rebuilt with SWARog, scan clean"
+msgstr "auto: zwykłe budowanie dało instrukcje, których docelowy procesor nie zna; zbudowano ponownie ze SWARogiem i kontrola nic już nie znalazła"
+
+#: core/server/src/worker.rs
+msgid "auto: the rebuild with SWARog did not happen: {why}"
+msgstr "auto: ponowne budowanie ze SWARogiem się nie odbyło: {why}"
+
+#: core/server/src/worker.rs
+msgid "auto: only static libraries had instructions outside the target; SWARog not applied"
+msgstr "auto: instrukcje, których docelowy procesor nie zna, miały tylko biblioteki statyczne; SWARoga nie użyto"
+
+#: core/server/src/worker.rs
+msgid "auto: rebuilt with SWARog; only static libraries still have instructions outside the target"
+msgstr "auto: zbudowano ponownie ze SWARogiem; instrukcje, których docelowy procesor nie zna, mają już tylko biblioteki statyczne"
+
+#: core/server/src/worker.rs
+msgid ""
+"the SWARog build still has instructions outside the target:\n"
+"{text}"
+msgstr ""
+"budowanie ze SWARogiem nadal daje instrukcje, których docelowy procesor nie zna:\n"
+"{text}"
+
+#: core/server/src/worker.rs
+msgid "the server refused what the rebuild with SWARog returned, and would again for the same request"
+msgstr "serwer odrzucił to, co zwróciło ponowne budowanie ze SWARogiem, i przy takim samym żądaniu odrzuci to znowu"
+
+#: core/server/src/worker.rs
+msgid "the rebuild with SWARog did not happen, because that build did not finish (not an error of the project: build again)"
+msgstr "ponowne budowanie ze SWARogiem się nie odbyło, bo tamto budowanie nie dobiegło końca (to nie błąd projektu: zbuduj jeszcze raz)"
+
+#: core/server/src/worker.rs
+msgid "SWARog could not fix that"
+msgstr "SWARog nie zdołał tego naprawić"
+
+#: core/server/src/worker.rs
+msgid ""
+"{code}: the binaries contain instructions the target CPU cannot execute, and {what} ({why}):\n"
+"{text}{note}"
+msgstr ""
+"{code}: programy mają instrukcje, których docelowy procesor nie wykona, a {what} ({why}):\n"
+"{text}{note}"
+
+#: core/server/src/worker.rs
+msgid "auto: instructions outside the target, SWARog not applied: {why}"
+msgstr "auto: są instrukcje, których docelowy procesor nie zna, a SWARoga nie użyto: {why}"
+
+#: core/server/src/worker.rs
+msgid ""
+"the artifact contains instructions the target CPU cannot execute (fine only if they sit behind a CPUID check):\n"
+"{text}"
+msgstr ""
+"wynik zawiera instrukcje, których docelowy procesor nie wykona (to w porządku tylko wtedy, gdy program najpierw sprawdza procesor, CPUID):\n"
+"{text}"
+
+#: core/server/src/worker.rs
+msgid ""
+"ISA scan failed: {unchecked}\n"
+"set [swarog] on_violation = \"warn\" to accept"
+msgstr ""
+"Kontrola instrukcji nie powiodła się: {unchecked}\n"
+"żeby to przyjąć, ustaw [swarog] on_violation = \"warn\""
+
+#: core/server/src/worker.rs
+msgid "auto: rebuilt with SWARog; part of the result could not be checked"
+msgstr "auto: zbudowano ponownie ze SWARogiem; części wyniku nie dało się sprawdzić"
+
+#: core/server/src/worker.rs
+msgid "{file}: {instructions} instruction(s) outside the target accepted by [[swarog.exception]] {pattern} (features {features}; reason: {reason}; until: {until})"
+msgstr "{file}: instrukcji spoza celu dopuszczonych przez [[swarog.exception]] {pattern} jest {instructions} (rozszerzenia {features}; powód: {reason}; do: {until})"
+
+#: core/server/src/worker.rs
+msgid "the rebuild with SWARog did not happen, because that build did not finish ({why}). This result is not cached: build again to get the rebuild."
+msgstr "ponowne budowanie ze SWARogiem się nie odbyło, bo tamto budowanie nie dobiegło końca ({why}). Tego wyniku nie zachowano na później: zbuduj jeszcze raz, żeby dostać ten ze SWARogiem."
+
+#: core/server/src/worker.rs
+msgid "{file}: {prefetchw_as_hint} prefetchw instruction(s) the target profile does not list, accepted as a hint in 64-bit code (see docs/koval-toml.md)"
+msgstr "{file}: instrukcji prefetchw, których nie ma w profilu celu, jest {prefetchw_as_hint}; w kodzie 64-bitowym przyjęto je jako podpowiedź (patrz docs/koval-toml.md)"
+
+#: core/server/src/worker.rs
+msgid "the ISA scan could not read the result (see swarog.warnings and swarog.left_out)"
+msgstr "kontrola nie mogła odczytać wyniku (patrz swarog.warnings i swarog.left_out)"
+
+#: core/server/src/worker.rs
+msgid "the returned files hold no x86 code; the libraries that do were left out (see swarog.left_out)"
+msgstr "zwrócone pliki nie zawierają kodu x86; biblioteki, które go mają, pominięto (patrz swarog.left_out)"
+
+#: core/server/src/worker.rs
+msgid "the result holds no x86 program or library"
+msgstr "wynik nie zawiera programu ani biblioteki x86"
+
+#: core/server/src/worker.rs
+msgid "nothing was checked: {why}"
+msgstr "niczego nie sprawdzono: {why}"
+
+#: core/server/src/worker.rs
+msgid "; some returned files were not read"
+msgstr "; niektórych zwróconych plików nie przeczytano"
+
+#: core/server/src/worker.rs
+msgid "write SWARog metadata: {why}"
+msgstr "zapis danych SWARoga: {why}"
+
+#: core/server/src/worker.rs
+msgid "{who} ended without the answer that it is done"
+msgstr "{who}: koniec bez odpowiedzi, że wszystko zrobiono"
+
+#: core/server/src/worker.rs
+msgid "{who} says: {said}"
+msgstr "{who} mówi: {said}"
+
+#: core/server/src/worker.rs
+msgid "nothing about the reason"
+msgstr "nic o powodzie"
+
+#: core/server/src/worker.rs
+msgid "{who} did not understand the request: {said}"
+msgstr "{who}: żądanie nie zostało zrozumiane: {said}"
+
+#: core/server/src/worker.rs
+msgid "it gives no reason"
+msgstr "powodu nie podano"
+
+#: core/server/src/worker.rs
+msgid "{who} has no program {entry} that can be started"
+msgstr "{who}: nie ma programu {entry}, który dałoby się uruchomić"
+
+#: core/server/src/worker.rs
+msgid "{who} crashed (exit status {n})"
+msgstr "{who}: program padł (kod wyjścia {n})"
+
+#: core/server/src/worker.rs
+msgid "{who} did not come to its end"
+msgstr "{who}: program nie dobiegł końca"
+
+#: core/server/src/worker.rs
+msgid "the plugin"
+msgstr "wtyczka"
+
+#: core/server/src/worker.rs
+msgid "the plugin {path} {version}"
+msgstr "wtyczka {path} {version}"
+
+#: core/server/src/worker.rs
+msgid ""
+"{code}{what}{how} failed in the sandbox (exit {status}):\n"
+"{log}"
+msgstr ""
+"{code}{what}{how}: niepowodzenie w piaskownicy (kod wyjścia {status}):\n"
+"{log}"
+
+#: core/server/src/worker.rs
+msgid " with SWARog"
+msgstr " ze SWARogiem"
+
+#: core/server/src/worker.rs
+msgid ""
+"{code}{what} failed: {said}\n"
+"{log}"
+msgstr ""
+"{code}{what}: niepowodzenie: {said}\n"
+"{log}"
+
+#: core/server/src/worker.rs
+msgid "Build succeeded but returned no artifacts"
+msgstr "Budowanie się udało, ale nie zwróciło żadnych plików"
+
+#: core/server/src/worker.rs
+msgid "Failed to package build artifacts: {why}"
+msgstr "Nie udało się spakować wyników budowania: {why}"
+
+#: core/server/src/worker.rs
+msgid "Failed to package build artifacts"
+msgstr "Nie udało się spakować wyników budowania"
+
+#: core/server/src/worker.rs
+msgid "KV-C0001: cancelled on request"
+msgstr "KV-C0001: anulowano na żądanie"
+
+#: core/server/src/worker.rs
+msgid "KV-C0001: cancelled: the account that asked for it is not active"
+msgstr "KV-C0001: anulowano: konto, które o to prosiło, jest nieaktywne"
+
+#: core/server/src/worker.rs
+msgid "Failed to read {name}"
+msgstr "Nie udało się odczytać {name}"
+
+#: core/server/src/worker.rs
+msgid "{name} must be a regular file (symlinks are not allowed)"
+msgstr "{name} musi być zwykłym plikiem (dowiązania symboliczne są niedozwolone)"
+
+#: core/server/src/worker.rs
+msgid "{name} is too large"
+msgstr "{name} jest za duży"
+
+#: core/server/src/worker.rs
+msgid "Failed to fetch git ref: {git_ref}"
+msgstr "Nie udało się pobrać gałęzi, etykiety lub zatwierdzenia: {git_ref}"
+
+#: core/server/src/worker.rs
+msgid "Failed to create build directory: {why}"
+msgstr "Nie udało się utworzyć katalogu do budowania: {why}"
+
+#: core/server/src/worker.rs
+msgid "Failed to initialise build repository"
+msgstr "Nie udało się przygotować repozytorium do budowania"
+
+#: core/server/src/worker.rs
+msgid "Failed to checkout git ref: {git_ref}"
+msgstr "Nie udało się odtworzyć plików z: {git_ref}"
+
+#: core/server/src/worker.rs
+msgid "Failed to read the commit time of the checked-out commit"
+msgstr "Nie udało się odczytać czasu pobranego zatwierdzenia"
+
+#: core/server/src/worker.rs
+msgid "Unexpected output from git log"
+msgstr "Nieoczekiwana odpowiedź git log"
+
+#: core/server/src/worker.rs
+msgid "Failed to resolve checked-out commit"
+msgstr "Nie udało się ustalić pobranego zatwierdzenia"
+
+#: core/server/src/worker.rs
+msgid "Unexpected output from git rev-parse"
+msgstr "Nieoczekiwana odpowiedź git rev-parse"
+
+#: core/server/src/worker.rs
+msgid "Invalid git_ref: empty"
+msgstr "Niepoprawne git_ref: puste"
+
+#: core/server/src/worker.rs
+msgid "Invalid git_ref: too long"
+msgstr "Niepoprawne git_ref: za długie"
+
+#: core/server/src/worker.rs
+msgid "Invalid git_ref: starts with '-'"
+msgstr "Niepoprawne git_ref: zaczyna się od „-”"
+
+#: core/server/src/worker.rs
+msgid "Invalid git_ref: contains '..'"
+msgstr "Niepoprawne git_ref: zawiera „..”"
+
+#: core/server/src/worker.rs
+msgid "Invalid git_ref: contains null bytes"
+msgstr "Niepoprawne git_ref: zawiera bajty zerowe"
+
+#: core/server/src/worker.rs
+msgid "Invalid git_ref: character '{c}' not allowed"
+msgstr "Niepoprawne git_ref: znak „{c}” jest niedozwolony"
 
 #: core/server/src/acts/accounts.rs
 msgid "The object must be the number of an account."
@@ -1292,6 +3658,186 @@ msgstr "Żeby ją sprawdzić: po porównaniu z operatorem zapisz klucze serwera 
 msgid "The SHA-256 of the archive installed here: %s"
 msgstr "SHA-256 zainstalowanego tu archiwum: %s"
 
+#: core/server/src/backend/c.rs
+msgid "meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile"
+msgstr "znaleziono meson.build, ale w obrazie do budowania C nie ma mesona (nieobsługiwany); dodaj CMakeLists.txt albo Makefile"
+
+#: core/server/src/backend/c.rs
+msgid "C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev"
+msgstr "C i C++ buduje się tylko w piaskownicy Firecracker, nie przy KOVAL_SANDBOX=host-unsafe-dev"
+
+#: core/server/src/backend/c.rs
+msgid "C/C++ builds need a root filesystem: set KOVAL_FC_ROOTFS_C"
+msgstr "Budowanie C i C++ wymaga obrazu systemu: ustaw KOVAL_FC_ROOTFS_C"
+
+#: core/server/src/backend/c.rs
+msgid "C/C++ backend given a non-C detection"
+msgstr "Część dla C i C++ dostała projekt w innym języku"
+
+#: core/server/src/backend/c.rs
+msgid "invalid binary name: {b}"
+msgstr "niepoprawna nazwa programu: {b}"
+
+#: core/server/src/backend/c.rs
+msgid "C/C++ builds run only in the Firecracker sandbox; host builds are not supported"
+msgstr "C i C++ buduje się tylko w piaskownicy Firecracker; budowanie wprost na serwerze nie jest obsługiwane"
+
+#: core/server/src/backend/c.rs
+msgid "invalid {key} entry {file}: flags must be non-empty tokens without whitespace or NUL"
+msgstr "niepoprawny wpis {key} {file}: opcje nie mogą być puste ani zawierać odstępów lub znaku NUL"
+
+#: core/server/src/backend/c.rs
+msgid "koval.toml [[rules]] #{i}: {why}"
+msgstr "koval.toml [[rules]] #{i}: {why}"
+
+#: core/server/src/backend/c.rs
+msgid "must start with -D"
+msgstr "musi zaczynać się od -D"
+
+#: core/server/src/backend/c.rs
+msgid "missing or malformed variable name"
+msgstr "brak nazwy zmiennej albo jest niepoprawna"
+
+#: core/server/src/backend/c.rs
+msgid "missing =VALUE"
+msgstr "brakuje =WARTOŚĆ"
+
+#: core/server/src/backend/c.rs
+msgid "type must be BOOL, STRING, PATH or FILEPATH, not {ty}"
+msgstr "typ musi być BOOL, STRING, PATH albo FILEPATH, nie {ty}"
+
+#: core/server/src/backend/c.rs
+msgid "expected =VALUE after the variable name"
+msgstr "po nazwie zmiennej powinno być =WARTOŚĆ"
+
+#: core/server/src/backend/c.rs
+msgid "character {bad} is not allowed in the value (allowed: A-Z a-z 0-9 . _ + , / : = @ -)"
+msgstr "znak {bad} jest niedozwolony w wartości (dozwolone: A-Z a-z 0-9 . _ + , / : = @ -)"
+
+#: core/server/src/backend/c.rs
+msgid "variables starting with CMAKE_ are owned by Koval (compilers, flags, toolchain, prefix, build type)"
+msgstr "zmienne zaczynające się od CMAKE_ należą do Kovala (kompilatory, opcje, narzędzia, katalog instalacji, rodzaj budowania)"
+
+#: core/server/src/backend/c.rs
+msgid "too many cmake_args: {count} (at most {cmake_args_max})"
+msgstr "za dużo cmake_args: {count} (najwyżej {cmake_args_max})"
+
+#: core/server/src/backend/c.rs
+msgid "invalid cmake arg {shown}: longer than {cmake_arg_max_bytes} bytes"
+msgstr "niepoprawny argument cmake {shown}: dłuższy niż {cmake_arg_max_bytes} bajtów"
+
+#: core/server/src/backend/c.rs
+msgid "invalid cmake arg {a}: {why}"
+msgstr "niepoprawny argument cmake {a}: {why}"
+
+#: core/server/src/backend/c.rs
+msgid "invalid cmake arg {a}: variable {name} is defined more than once"
+msgstr "niepoprawny argument cmake {a}: zmienną {name} podano więcej niż raz"
+
+#: core/server/src/backend/c.rs
+msgid "koval.toml [c] cmake_args: {why}"
+msgstr "koval.toml [c] cmake_args: {why}"
+
+#: core/server/src/backend/c.rs
+msgid "cmake_args of the request: {why}"
+msgstr "cmake_args z żądania: {why}"
+
+#: core/server/src/backend/c.rs
+msgid "cmake_args are only supported for CMake projects, but this project builds with {name}"
+msgstr "cmake_args działa tylko w projektach CMake, a ten buduje {name}"
+
+#: core/server/src/backend/c.rs
+msgid "C/C++ build"
+msgstr "Budowanie C/C++"
+
+#: core/server/src/backend/mod.rs
+msgid "{file} not found in project repository root"
+msgstr "nie ma pliku {file} w katalogu głównym repozytorium projektu"
+
+#: core/server/src/backend/mod.rs
+msgid "No supported project found in project repository root (looked for {files})"
+msgstr "Nie znaleziono obsługiwanego projektu w katalogu głównym repozytorium projektu (szukano: {files})"
+
+#: core/server/src/backend/mod.rs
+msgid "cmake_args are only supported for C/C++ projects built with CMake, not for this project"
+msgstr "cmake_args działa tylko w projektach C i C++ budowanych przez CMake, nie w tym"
+
+#: core/server/src/backend/rust.rs
+msgid "Rust builds need a root filesystem: set KOVAL_FC_ROOTFS"
+msgstr "Budowanie w Ruście wymaga obrazu systemu: ustaw KOVAL_FC_ROOTFS"
+
+#: core/server/src/backend/rust.rs
+msgid "Cargo.toml not found in project repository root"
+msgstr "Nie ma pliku Cargo.toml w katalogu głównym repozytorium projektu"
+
+#: core/server/src/backend/rust.rs
+msgid "rust backend given a non-Rust detection"
+msgstr "część dla Rusta dostała projekt w innym języku"
+
+#: core/server/src/backend/rust.rs
+msgid ""
+"Cargo compilation failed:\n"
+"{truncated_stderr}"
+msgstr ""
+"Kompilacja przez Cargo nie powiodła się:\n"
+"{truncated_stderr}"
+
+#: core/server/src/backend/rust.rs
+msgid "Cargo system execution failed: {err}"
+msgstr "Nie udało się uruchomić Cargo: {err}"
+
+#: core/server/src/backend/rust.rs
+msgid "Failed to read target/release/ directory: {err}"
+msgstr "Nie udało się odczytać katalogu target/release/: {err}"
+
+#: core/server/src/backend/rust.rs
+msgid "Build succeeded but no executable binaries found in release directory: {path}"
+msgstr "Budowanie się udało, ale w katalogu wydania nie ma programów: {path}"
+
+#: core/server/src/backend/rust.rs
+msgid "Invalid archive path: non-UTF8"
+msgstr "Niepoprawna ścieżka archiwum: to nie UTF-8"
+
+#: core/server/src/backend/rust.rs
+msgid "Invalid release dir: non-UTF8"
+msgstr "Niepoprawny katalog wydania: to nie UTF-8"
+
+#: core/server/src/backend/rust.rs
+msgid "Invalid binary filename: non-UTF8"
+msgstr "Niepoprawna nazwa pliku programu: to nie UTF-8"
+
+#: core/server/src/backend/rust.rs
+msgid "Failed to compress and package target compilation binaries"
+msgstr "Nie udało się spakować zbudowanych programów"
+
+#: core/server/src/backend/rust.rs
+msgid "Cargo succeeded but binary not found at {path}"
+msgstr "Cargo skończyło bez błędu, ale nie ma programu w {path}"
+
+#: core/server/src/backend/rust.rs
+msgid "Failed to compress and package target compilation binary"
+msgstr "Nie udało się spakować zbudowanego programu"
+
+#: core/server/src/backend/rust.rs
+msgid "Failed to parse Cargo.toml: {why}"
+msgstr "Nie da się odczytać Cargo.toml: {why}"
+
+#: core/server/src/backend/rust.rs
+msgid "Cargo.toml has neither a [package] nor a root [workspace] section"
+msgstr "Cargo.toml nie ma ani sekcji [package], ani głównej sekcji [workspace]"
+
+#: core/server/src/backend/rust.rs
+msgid "Missing name field under [package] in Cargo.toml"
+msgstr "W Cargo.toml brakuje pola name w [package]"
+
+#: core/server/src/backend/rust.rs
+msgid "package {wanted} is not in this project's Cargo.lock; the project's own packages are: {own}{more}"
+msgstr "pakietu {wanted} nie ma w Cargo.lock tego projektu; własne pakiety projektu to: {own}{more}"
+
+#: core/server/src/backend/rust.rs
+msgid "Cargo compilation"
+msgstr "Kompilacja przez Cargo"
+
 #: core/server/src/emergency/door.rs
 msgid "the socket {path} cannot be used: {why}"
 msgstr "gniazda {path} nie da się użyć: {why}"
@@ -1444,7 +3990,7 @@ msgstr "czeka na zgodę"
 msgid "in use"
 msgstr "w użyciu"
 
-#: core/server/src/emergency/mod.rs
+#: core/server/src/emergency/mod.rs core/server/src/plugins/build.rs
 msgid "switched off"
 msgstr "wyłączona"
 
@@ -1639,6 +4185,10 @@ msgstr "nic nie zrobiono: w międzyczasie ruszył serwer albo pracuje inne polec
 #: core/server/src/emergency/terminal.rs
 msgid "nobody answered at the terminal for {minutes} minutes: nothing was done"
 msgstr "nikt nie odpowiedział przy terminalu przez {minutes} min: nic nie zrobiono"
+
+#: core/server/src/plugins/acts.rs
+msgid "KV-C0001: cancelled: an administrator blocked a plugin that this build uses"
+msgstr "KV-C0001: anulowano: administrator zablokował wtyczkę, której używa to budowanie"
 
 #: core/server/src/plugins/acts.rs
 msgid "Block the plugin {id} {version}, signed by {publisher}. Digest: {digest}"
@@ -2112,6 +4662,138 @@ msgstr "Budowania, które teraz się przerwą: {jobs}"
 msgid "Finished programs that are then given out only to whoever insists: {results}"
 msgstr "Gotowe programy, które potem dostanie tylko ten, kto się uprze: {results}"
 
+#: core/server/src/plugins/build.rs
+msgid "{code}: {what}"
+msgstr "{code}: {what}"
+
+#: core/server/src/plugins/build.rs core/server/src/plugins/scan.rs
+msgid "the scanner {id} {version}"
+msgstr "skaner {id} {version}"
+
+#: core/server/src/plugins/build.rs
+msgid "the policy of this server requires the scanners {more}, and this version of KOVAL runs one scanner for each build"
+msgstr "zasady tego serwera wymagają skanerów {more}, a ta wersja KOVALa uruchamia na budowanie jeden"
+
+#: core/server/src/plugins/build.rs
+msgid "the policy of this server requires the scanner {id}, and this project is built without a scan: {why}"
+msgstr "zasady tego serwera wymagają skanera {id}, a ten projekt jest budowany bez kontroli: {why}"
+
+#: core/server/src/plugins/build.rs
+msgid "the policy of this server requires the scanner {id}, and no such plugin is authorized"
+msgstr "zasady tego serwera wymagają skanera {id}, a żadna taka wtyczka nie jest dopuszczona"
+
+#: core/server/src/plugins/build.rs
+msgid "the scanner {id} {version} that reads the finished programs is {state} on this server. An administrator can authorize a version of it, or remove this one"
+msgstr "wtyczka-skaner {id} {version}, która czyta gotowe programy, jest na tym serwerze {state}. Administrator może dopuścić inną jej wersję albo usunąć tę"
+
+#: core/server/src/plugins/build.rs
+msgid "scan"
+msgstr "sprawdzanie"
+
+#: core/server/src/plugins/build.rs
+msgid "{name} cannot scan: it does not read files of the type {file_type}"
+msgstr "{name} nie nadaje się do sprawdzania: nie czyta plików typu {file_type}"
+
+#: core/server/src/plugins/build.rs
+msgid "the plugin {id} {version}"
+msgstr "wtyczka {id} {version}"
+
+#: core/server/src/plugins/build.rs
+msgid "{name} is {state} on this server; an administrator can authorize a version of it, or remove this one"
+msgstr "{name}: stan na tym serwerze: {state}; administrator może dopuścić inną wersję albo usunąć tę"
+
+#: core/server/src/plugins/build.rs
+msgid "{name} {why}"
+msgstr "{name} {why}"
+
+#: core/server/src/plugins/build.rs
+msgid "cannot be used: {said}"
+msgstr "nie nadaje się do użycia: {said}"
+
+#: core/server/src/plugins/build.rs
+msgid "does not read hardware profiles of version {profile_version}"
+msgstr "nie czyta profili sprzętu w wersji {profile_version}"
+
+#: core/server/src/plugins/build.rs
+msgid "has no pass for LLVM {wanted}, which this language uses"
+msgstr "nie ma przejścia dla LLVM {wanted}, którego używa ten język"
+
+#: core/server/src/plugins/build.rs
+msgid "has {count} disks, and this version of KOVAL gives a build one"
+msgstr "ma dysków: {count}, a ta wersja KOVALa daje budowaniu jeden"
+
+#: core/server/src/plugins/build.rs
+msgid "cannot be used: {why}"
+msgstr "nie nadaje się do użycia: {why}"
+
+#: core/server/src/plugins/build.rs
+msgid "the plugin {what} is enabled and the plugin store was not handed to the build"
+msgstr "wtyczka {what} jest włączona, ale budowanie nie dostało magazynu wtyczek"
+
+#: core/server/src/plugins/build.rs
+msgid "has no {passes_file}"
+msgstr "nie ma pliku {passes_file}"
+
+#: core/server/src/plugins/build.rs
+msgid "says nothing of its pass for LLVM {llvm} in {passes_file}"
+msgstr "nie opisuje w {passes_file} swojego przejścia dla LLVM {llvm}"
+
+#: core/server/src/plugins/build.rs
+msgid "has no plain {what} in {passes_file}"
+msgstr "nie ma zwykłego pola {what} w {passes_file}"
+
+#: core/server/src/plugins/build.rs
+msgid "one that it does not name"
+msgstr "taki, którego nie nazywa"
+
+#: core/server/src/plugins/build.rs
+msgid "the plugin {id} {version} was made for {compiler}, and the build image has {has}"
+msgstr "wtyczka {id} {version} jest zrobiona dla {compiler}, a obraz do budowania ma {has}"
+
+#: core/server/src/plugins/build.rs
+msgid "blocked"
+msgstr "zablokowana"
+
+#: core/server/src/plugins/build.rs
+msgid "the plugin {id} {version} that builds this language is {state} on this server. An administrator can authorize a version of it, or remove this one{also}"
+msgstr "wtyczka {id} {version}, która buduje ten język, jest na tym serwerze {state}. Administrator może dopuścić inną jej wersję albo usunąć tę{also}"
+
+#: core/server/src/plugins/build.rs
+msgid "; when none is left that somebody switched off or blocked, the server's own image is used"
+msgstr "; gdy nie zostanie żadna wyłączona ani zablokowana, użyty będzie obraz samego serwera"
+
+#: core/server/src/plugins/build.rs
+msgid "{name} cannot {does}: it does not ask for {p}, which the machine of a {does} always gives"
+msgstr "{name} nie nadaje się tu ({does}): nie prosi o {p}, a maszyna, w której odbywa się {does}, zawsze to daje"
+
+#: core/server/src/plugins/build.rs
+msgid "{name} needs {wants} MiB of memory, and a {does} gets {mem_mib} MiB on this server (KOVAL_FC_MEM_MIB)"
+msgstr "{name} potrzebuje {wants} MiB pamięci, a {does} dostaje na tym serwerze {mem_mib} MiB (KOVAL_FC_MEM_MIB)"
+
+#: core/server/src/plugins/build.rs
+msgid "{name} cannot {does}: it reads the hardware profiles of the versions {profiles}, and this version of KOVAL writes version {profile_version}"
+msgstr "{name} nie nadaje się tu ({does}): czyta profile sprzętu w wersjach {profiles}, a ta wersja KOVALa zapisuje wersję {profile_version}"
+
+#: core/server/src/plugins/build.rs
+msgid "{name} has no root image"
+msgstr "{name} nie ma obrazu systemu"
+
+#: core/server/src/plugins/build.rs
+msgid "{name} is enabled and the plugin store was not handed to the build"
+msgstr "{name} jest włączona, ale budowanie nie dostało magazynu wtyczek"
+
+#: core/server/src/plugins/build.rs
+msgid "build"
+msgstr "budowanie"
+
+#: core/server/src/plugins/build.rs
+msgid "{name} cannot build: it wants its flags or its dependencies in another way than this version of KOVAL gives them"
+msgstr "{name} nie może budować: chce swoich opcji albo zależności w inny sposób, niż daje je ta wersja KOVALa"
+
+#: core/server/src/plugins/build.rs
+msgid "{name} cannot build: with dependencies by cargo this version of KOVAL knows projects with a Cargo.toml only, and no options of a plugin"
+msgstr "{name} nie może budować: przy zależnościach pobieranych przez cargo ta wersja KOVALa zna tylko projekty z Cargo.toml i żadnych opcji wtyczki"
+
 #: core/server/src/plugins/mod.rs
 msgid "There is no such plugin or publisher."
 msgstr "Nie ma takiej wtyczki ani wydawcy."
@@ -2215,6 +4897,14 @@ msgstr "Serwer nie może zrobić piaskownicy (bwrap), w której czyta paczki, a 
 #: core/server/src/plugins/mod.rs
 msgid "The server could not do this. Its own messages say why."
 msgstr "Serwer nie zdołał tego zrobić. Powód jest w jego komunikatach."
+
+#: core/server/src/plugins/scan.rs
+msgid "{code}: {who} did not check the finished programs, so this build fails: {why}"
+msgstr "{code}: {who} nie sprawdził gotowych programów, więc to budowanie się nie udaje: {why}"
+
+#: core/server/src/plugins/scan.rs
+msgid "{why}; the end of its log: {log}"
+msgstr "{why}; koniec jego logu: {log}"
 
 #: core/server/src/plugins/store.rs
 msgid "The id or the version of this plugin looks like a secret, so the event log could not name it."
@@ -2603,6 +5293,10 @@ msgstr "Nie ma takiego powodu albo sposobu: wymienia je GET /notices/choices."
 #: core/server/src/routes/notices.rs
 msgid "Nothing was changed: to be told less of this is a dangerous act that you approve."
 msgstr "Niczego nie zmieniono: mniej powiadomień o tym to niebezpieczna czynność, którą zatwierdzasz."
+
+#: core/server/src/routes/passes.rs
+msgid "KV-C0001: cancelled: the install pass that asked for it was withdrawn"
+msgstr "KV-C0001: anulowano: przepustkę instalacyjną, która o to prosiła, wycofano"
 
 #: core/server/src/routes/plugins.rs
 msgid "An administrator blocked a plugin that took part in this build. Take the program only if you know why; then ask for it with accept_blocked=true."

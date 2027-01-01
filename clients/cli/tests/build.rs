@@ -1245,3 +1245,33 @@ fn the_suggested_options_are_written_as_a_recipe() {
     let both = std::fs::read_to_string(&new).unwrap();
     assert!(both.contains("defines = true") && both.contains("V=1"), "{both}");
 }
+
+/// What the server says about a build, in the language of the reader; for
+/// programs one form, whatever the language.
+#[test]
+fn the_servers_sentences_are_in_the_language_of_the_reader() {
+    let done = r#"{"status":"done","queued_at":"t0","started_at":"t1","finished_at":"t2","error_msg":null,"position":null,"job_type":"standard","build_metadata":{"schema":1,"texts":[
+        {"en":"auto: instructions outside the target, SWARog not applied: no plugin","pl":"auto: SWARoga nie użyto: brak wtyczki"},{"en":"prog: not fully checked","pl":"prog: nie sprawdzono w całości"}],
+        "swarog":{"applied":false,"decision":"auto: instructions outside the target, SWARog not applied: no plugin","scan":[],"warnings":["prog: not fully checked","words of LLVM"]}}}"#;
+    let failed = r#"{"status":"failed","queued_at":"t0","started_at":null,"finished_at":"t1","error_msg":"KV-B0002: it does not fit","error_text":{"en":"KV-B0002: it does not fit","pl":"KV-B0002: nie pasuje"},"position":null,"job_type":"standard"}"#;
+    let old = r#"{"status":"failed","queued_at":"t0","started_at":null,"finished_at":"t1","error_msg":"KV-B0002: it does not fit","position":null,"job_type":"standard"}"#;
+    let (srv, _) = server(vec![("GET /build/j1/status", ok(done)), ("GET /build/j2/status", ok(failed)), ("GET /build/j3/status", ok(old))]);
+    let of = |lang: &str, args: &[&str]| command(&srv, args).env("KOVAL_LANG", lang).output().unwrap();
+    let said = |lang, job| text(&of(lang, &["job", "status", job]));
+    let (en, pl) = (said("en", "j1"), said("pl", "j1"));
+    assert!(en.contains("does not know: no plugin") && en.contains("not fully checked") && !en.contains("wtyczki"), "{en}");
+    assert!(pl.contains("auto: SWARoga nie użyto: brak wtyczki") && pl.contains("nie sprawdzono w całości") && !pl.contains("no plugin") && pl.contains("words of LLVM"), "{pl}");
+    for args in [&["job", "status", "j2"][..], &["job", "wait", "j2"], &["job", "download", "j2"]] {
+        let (en, pl) = (text(&of("en", args)), text(&of("pl", args)));
+        assert!(en.contains("KV-B0002: it does not fit") && !en.contains("nie pasuje"), "{args:?}: {en}");
+        assert!(pl.contains("KV-B0002: nie pasuje") && !pl.contains("does not fit"), "{args:?}: {pl}");
+    }
+    let (en, pl) = (said("en", "j3"), said("pl", "j3"));
+    assert!(en.contains("KV-B0002: it does not fit") && !en.contains("English only"), "{en}");
+    assert!(pl.contains("tylko po angielsku: KV-B0002: it does not fit"), "{pl}");
+    for args in [&["job", "status", "j1", "--json"][..], &["job", "status", "j2", "--json"], &["job", "wait", "j2", "--json"], &["job", "wait", "j3", "--json"], &["job", "download", "j2", "--json"]] {
+        let (en, pl) = (of("en", args), of("pl", args));
+        assert_eq!((en.status.code(), &en.stdout), (pl.status.code(), &pl.stdout), "{args:?}: {}", text(&pl));
+    }
+    assert_eq!(docs(&of("pl", &["job", "status", "j2", "--json"]))[0]["error_text"]["pl"], "KV-B0002: nie pasuje");
+}

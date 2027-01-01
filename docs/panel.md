@@ -63,7 +63,7 @@ approval, and how others ended, until the person has opened them. A line opens i
 - Right after its start KOVAL takes no signed request for about ten seconds. The panel then says how many are left; a code that was typed is still good.
 
 - `Polski` / `English` in the top line changes the language of the screens that have two; the older ones (one build, webhooks, install
-  codes, accounts) are English.
+  codes, accounts) are English, but the reason of a failed build is in the chosen language.
 
 The page is made from `clients/panel/pages/panel.thtml` and `more.thtml` by `koval-panel pages`: `@name@` is a label, once in each language
 (`src/pages.rs`), so the two files alone are no page.

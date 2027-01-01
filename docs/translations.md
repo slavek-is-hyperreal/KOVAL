@@ -44,5 +44,14 @@ Done: `koval` (the CLI), the errors of `koval-client`, the probe and the program
 installer (`install.sh`, texts in `core/server/lang/`). The installation wizard
 (`deploy/setup.sh`) is in Polish and English, but not yet with such files. Next:
 the doctor and the panel.
-Messages the server writes itself (a failed build, the reasons of a plan) are
-still English.
+
+The server's sentences about a build are in both languages: the message of a
+failed build and the report. The English is what it always was, for programs,
+the archive and the signature; the Polish stands beside it (`error_text` and
+`build_metadata.texts`, [api.md](api.md#2-query-build-job-status)). In the
+server such a sentence is a `Said`, written with `said!` (`core/server/src/said.rs`).
+It has no `Display`, so a `format!` that would lose the Polish does not compile.
+Sentences of the doctor and of SWARog, which reach the server as text, stand in
+`core/server/src/tool_words.rs`. Still English: what `koval plan` says, details of
+the sandbox, of signing and of fetching that only an administrator can change,
+and always the output of compilers, logs, and the words of a project or a plugin.

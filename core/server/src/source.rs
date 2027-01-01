@@ -10,6 +10,7 @@
 //! With `HTTPS_PROXY` set the proxy resolves the name again; what it may reach
 //! is the proxy's own rule.
 
+use crate::said::{said, Said};
 use crate::webhook::{is_forbidden_ip, parse_host_ip};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::OnceLock;
@@ -21,21 +22,21 @@ pub const MIN_GIT: (u32, u32) = (2, 37);
 /// Hosts, separated by commas, that may have an address that is not public.
 pub const ALLOW_ENV: &str = "KOVAL_SOURCE_ALLOW_HOSTS";
 
-const HTTPS_ONLY: &str = "Only https:// project URLs are permitted";
-const CREDENTIALS: &str = "project URL must not contain a user name or password";
-pub const NOT_PUBLIC: &str = "project URL leads to an address that is not public; the server's administrator can allow the host with KOVAL_SOURCE_ALLOW_HOSTS";
-pub const GIT_TOO_OLD: &str = "fetching a source by name needs git 2.37 or newer on the server, and the server's git is older or its version cannot be read; tell the administrator";
-pub const REDIRECTS: &str = "the server at this address answers with a redirect, and KOVAL follows none: give the final address of the repository (often the one ending in .git)";
-const NOT_PLAIN: &str = "project URL: write the host in its plain form (a name or an address, optionally a port)";
+const HTTPS_ONLY: &str = koval_lang::known!("Only https:// project URLs are permitted");
+const CREDENTIALS: &str = koval_lang::known!("project URL must not contain a user name or password");
+pub const NOT_PUBLIC: &str = koval_lang::known!("project URL leads to an address that is not public; the server's administrator can allow the host with KOVAL_SOURCE_ALLOW_HOSTS");
+pub const GIT_TOO_OLD: &str = koval_lang::known!("fetching a source by name needs git 2.37 or newer on the server, and the server's git is older or its version cannot be read; tell the administrator");
+pub const REDIRECTS: &str = koval_lang::known!("the server at this address answers with a redirect, and KOVAL follows none: give the final address of the repository (often the one ending in .git)");
+const NOT_PLAIN: &str = koval_lang::known!("project URL: write the host in its plain form (a name or an address, optionally a port)");
 
 /// Why `git` must not be started.
 pub enum Denied {
-    Refused(String),
+    Refused(Said),
     /// The name has no address: an ordinary failed fetch.
     Unresolved,
 }
 
-const QUERY: &str = "project URL must not have a query (?) or a fragment (#)";
+const QUERY: &str = koval_lang::known!("project URL must not have a query (?) or a fragment (#)");
 
 fn is_https(url: &str) -> bool {
     url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))
@@ -69,46 +70,46 @@ fn is_allowed(host: &str, allowed: &[String]) -> bool {
 }
 
 /// What can be told from the text of the address, without the network.
-pub fn check(url: &str, allowed: &[String]) -> Result<reqwest::Url, String> {
+pub fn check(url: &str, allowed: &[String]) -> Result<reqwest::Url, Said> {
     if has_credentials(url) {
-        return Err(CREDENTIALS.to_string());
+        return Err(Said::stored(CREDENTIALS));
     }
     if !is_https(url) {
-        return Err(HTTPS_ONLY.to_string());
+        return Err(Said::stored(HTTPS_ONLY));
     }
     if url.len() > 2048 || !url.bytes().all(|b| b.is_ascii_graphic() && b != b'\\') {
-        return Err("project URL is too long, or it contains whitespace, control, backslash or other characters than plain ASCII (write those as %XX)".to_string());
+        return Err(said!("project URL is too long, or it contains whitespace, control, backslash or other characters than plain ASCII (write those as %XX)"));
     }
     // The address is stored, shown and signed; a query may hold a secret.
     if url.contains(['?', '#']) {
-        return Err(QUERY.to_string());
+        return Err(Said::stored(QUERY));
     }
-    let parsed = reqwest::Url::parse(url).map_err(|_| "project URL is not a valid URL".to_string())?;
+    let parsed = reqwest::Url::parse(url).map_err(|_| said!("project URL is not a valid URL"))?;
     let host = parsed.host_str().unwrap_or("");
     // `git` and the check must read the same host out of the text.
     let written = authority(url);
     let with_port = format!("{}:{}", host, parsed.port_or_known_default().unwrap_or(443));
     if host.is_empty() || host.ends_with('.') || !(written.eq_ignore_ascii_case(host) || written.eq_ignore_ascii_case(&with_port)) {
-        return Err(NOT_PLAIN.to_string());
+        return Err(Said::stored(NOT_PLAIN));
     }
     #[cfg(test)]
     if test_fixtures::is_allowed(url) {
         return Ok(parsed);
     }
     if parse_host_ip(host).is_some_and(is_forbidden_ip) && !is_allowed(host, allowed) {
-        return Err(NOT_PUBLIC.to_string());
+        return Err(Said::stored(NOT_PUBLIC));
     }
     Ok(parsed)
 }
 
 /// The check when a request arrives, before anything is stored. An address
 /// with another scheme and no user name is still accepted here and fails as a job.
-pub fn check_request(project: &str) -> Result<(), String> {
+pub fn check_request(project: &str) -> Result<(), Said> {
     if has_credentials(project) {
-        return Err(CREDENTIALS.to_string());
+        return Err(Said::stored(CREDENTIALS));
     }
     if project.contains(['?', '#']) {
-        return Err(QUERY.to_string());
+        return Err(Said::stored(QUERY));
     }
     if is_https(project) {
         check(project, &allowed_hosts())?;
@@ -177,7 +178,7 @@ fn public_addresses(host: &str, port: u16, allowed: &[String], resolve: fn(&str,
         return Err(Denied::Unresolved);
     }
     if !is_allowed(host, allowed) && addrs.iter().any(|a| is_forbidden_ip(*a)) {
-        return Err(Denied::Refused(NOT_PUBLIC.to_string()));
+        return Err(Denied::Refused(Said::stored(NOT_PUBLIC)));
     }
     Ok(addrs)
 }
@@ -218,7 +219,7 @@ fn options_with(
         return Ok(out);
     }
     if git().is_none_or(|v| v < MIN_GIT) {
-        return Err(Denied::Refused(GIT_TOO_OLD.to_string()));
+        return Err(Denied::Refused(Said::stored(GIT_TOO_OLD)));
     }
     let port = parsed.port_or_known_default().unwrap_or(443);
     let addrs = public_addresses(host, port, allowed, resolve)?;
@@ -258,7 +259,7 @@ mod tests {
 
     fn refused(r: Result<Vec<String>, Denied>) -> String {
         match r {
-            Err(Denied::Refused(m)) => m,
+            Err(Denied::Refused(m)) => m.into(),
             Err(Denied::Unresolved) => "unresolved".to_string(),
             Ok(o) => panic!("accepted: {o:?}"),
         }

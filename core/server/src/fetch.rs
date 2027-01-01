@@ -11,6 +11,7 @@
 //! of the lockfile and the manifests come first and name what is not permitted.
 #![allow(dead_code)]
 
+use crate::said::{said, Said};
 use crate::room::{Clock, Limits};
 use crate::worker::{read_project_file, run_watched};
 use sha2::{Digest, Sha256};
@@ -39,17 +40,17 @@ pub struct VendorResult {
 
 // ---------------------------------------------------------------- lockfile
 
-pub fn check_lockfile(src: &Path) -> Result<(), String> {
+pub fn check_lockfile(src: &Path) -> Result<(), Said> {
     checked_lock(src).map(|_| ())
 }
 
 /// The text and the parsed form of a `Cargo.lock` that passed the checks of
 /// the lockfile and of every manifest.
-fn checked_lock(src: &Path) -> Result<(String, toml::Value), String> {
-    let src = std::fs::canonicalize(src).map_err(|_| "Source directory is not accessible".to_string())?;
+fn checked_lock(src: &Path) -> Result<(String, toml::Value), Said> {
+    let src = std::fs::canonicalize(src).map_err(|_| said!("Source directory is not accessible"))?;
     let lock = read_project_file(&src.join("Cargo.lock"))?
-        .ok_or_else(|| "Cargo.lock is required (commit it to the repository)".to_string())?;
-    let doc: toml::Value = toml::from_str(&lock).map_err(|e| format!("Cargo.lock is not valid TOML: {}", e.message()))?;
+        .ok_or_else(|| said!("Cargo.lock is required (commit it to the repository)"))?;
+    let doc: toml::Value = toml::from_str(&lock).map_err(|e| said!("Cargo.lock is not valid TOML: {why}", why = e.message()))?;
     if let Some(packages) = doc.get("package").and_then(|p| p.as_array()) {
         for pkg in packages {
             let name = pkg.get("name").and_then(|v| v.as_str()).unwrap_or("?");
@@ -59,16 +60,11 @@ fn checked_lock(src: &Path) -> Result<(String, toml::Value), String> {
                 if !CRATES_IO_SOURCES.contains(&source) {
                     // Never the address itself: it may carry credentials.
                     let kind = match source.split_once('+') {
-                        Some(("git", _)) => "a git repository",
-                        Some(("registry" | "sparse", _)) => "another registry",
-                        _ => "an unknown kind of source",
+                        Some(("git", _)) => said!("a git repository"),
+                        Some(("registry" | "sparse", _)) => said!("another registry"),
+                        _ => said!("an unknown kind of source"),
                     };
-                    return Err(format!(
-                        "Package {} {} uses a source that is not allowed ({}); only crates.io is permitted",
-                        short(name),
-                        short(version),
-                        kind
-                    ));
+                    return Err(said!("Package {name} {version} uses a source that is not allowed ({kind}); only crates.io is permitted", name = short(name), version = short(version), kind));
                 }
             }
         }
@@ -96,7 +92,7 @@ fn lexical_normalize(p: &Path) -> PathBuf {
 }
 
 /// Resolves `base/rel`; follows symlinks when the path exists.
-fn resolve_inside(root: &Path, base: &Path, rel: &str) -> Result<PathBuf, String> {
+fn resolve_inside(root: &Path, base: &Path, rel: &str) -> Result<PathBuf, Said> {
     let joined = base.join(rel);
     let resolved = match std::fs::canonicalize(&joined) {
         Ok(p) => p,
@@ -105,13 +101,13 @@ fn resolve_inside(root: &Path, base: &Path, rel: &str) -> Result<PathBuf, String
     if resolved.starts_with(root) {
         Ok(resolved)
     } else {
-        Err(format!("Path dependency '{}' points outside the repository", rel))
+        Err(said!("Path dependency '{rel}' points outside the repository", rel))
     }
 }
 
 /// Looks at the root manifest, every workspace member and every path
 /// dependency: paths stay inside the repository, nothing names another source.
-fn check_manifests(root: &Path) -> Result<(), String> {
+fn check_manifests(root: &Path) -> Result<(), Said> {
     let mut queue = vec![root.to_path_buf()];
     let mut seen: HashSet<PathBuf> = HashSet::new();
     while let Some(dir) = queue.pop() {
@@ -119,20 +115,20 @@ fn check_manifests(root: &Path) -> Result<(), String> {
             continue;
         }
         if seen.len() > MAX_MANIFESTS {
-            return Err(format!("The project has more than {} Cargo.toml manifests", MAX_MANIFESTS));
+            return Err(said!("The project has more than {max_manifests} Cargo.toml manifests", max_manifests = MAX_MANIFESTS));
         }
         let manifest = dir.join("Cargo.toml");
         let text = match read_project_file(&manifest)? {
             Some(t) => t,
             None => {
                 if dir == root {
-                    return Err("Cargo.toml is required at the project root".to_string());
+                    return Err(said!("Cargo.toml is required at the project root"));
                 }
                 continue;
             }
         };
         let doc: toml::Value =
-            toml::from_str(&text).map_err(|e| format!("Cargo.toml is not valid TOML: {}", e.message()))?;
+            toml::from_str(&text).map_err(|e| said!("Cargo.toml is not valid TOML: {why}", why = e.message()))?;
         let mut found: Vec<(String, String)> = Vec::new();
         let file = manifest.strip_prefix(root).unwrap_or(&manifest).to_string_lossy();
         scan_dependencies(&doc, &short(&file), &mut found)?;
@@ -159,7 +155,7 @@ fn check_manifests(root: &Path) -> Result<(), String> {
         }
         for (name, rel) in found {
             let inside = resolve_inside(root, &dir, &rel).map_err(|_| {
-                format!("Dependency '{}' in {} has a path that points outside the repository", short(&name), short(&file))
+                said!("Dependency '{name}' in {file} has a path that points outside the repository", name = short(&name), file = short(&file))
             })?;
             queue.push(inside);
         }
@@ -167,7 +163,7 @@ fn check_manifests(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn expand_member(root: &Path, base: &Path, pattern: &str) -> Result<Vec<PathBuf>, String> {
+fn expand_member(root: &Path, base: &Path, pattern: &str) -> Result<Vec<PathBuf>, Said> {
     if let Some(prefix) = pattern.strip_suffix("/*") {
         let parent = resolve_inside(root, base, prefix)?;
         let mut out = Vec::new();
@@ -176,7 +172,7 @@ fn expand_member(root: &Path, base: &Path, pattern: &str) -> Result<Vec<PathBuf>
                 if let Ok(p) = std::fs::canonicalize(e.path()) {
                     if p.is_dir() {
                         if !p.starts_with(root) {
-                            return Err(format!("Workspace member '{}' points outside the repository", pattern));
+                            return Err(said!("Workspace member '{pattern}' points outside the repository", pattern));
                         }
                         out.push(p);
                     }
@@ -185,7 +181,7 @@ fn expand_member(root: &Path, base: &Path, pattern: &str) -> Result<Vec<PathBuf>
         }
         Ok(out)
     } else if pattern.contains(['*', '?', '[']) {
-        Err(format!("Unsupported workspace member pattern '{}'", pattern))
+        Err(said!("Unsupported workspace member pattern '{pattern}'", pattern))
     } else {
         Ok(vec![resolve_inside(root, base, pattern)?])
     }
@@ -194,20 +190,20 @@ fn expand_member(root: &Path, base: &Path, pattern: &str) -> Result<Vec<PathBuf>
 /// Goes over every dependency-like table, including target-specific,
 /// workspace, `[patch]` and `[replace]` tables: gathers each `path = "..."`
 /// and refuses a dependency from anywhere but crates.io or the repository.
-fn scan_dependencies(doc: &toml::Value, file: &str, out: &mut Vec<(String, String)>) -> Result<(), String> {
+fn scan_dependencies(doc: &toml::Value, file: &str, out: &mut Vec<(String, String)>) -> Result<(), Said> {
     const DEP_TABLES: [&str; 5] =
         ["dependencies", "dev-dependencies", "build-dependencies", "dev_dependencies", "build_dependencies"];
-    let refuse = |name: &str, what: &str| {
-        Err(format!("Dependency '{}' in {} {}; only crates.io is permitted", short(name), file, what))
+    let refuse = |name: &str, what: Said| {
+        Err(said!("Dependency '{name}' in {file} {what}; only crates.io is permitted", name = short(name), file, what))
     };
-    let mut table = |t: &toml::Value| -> Result<(), String> {
+    let mut table = |t: &toml::Value| -> Result<(), Said> {
         for (name, dep) in t.as_table().into_iter().flatten() {
             if dep.get("git").is_some() {
-                return refuse(name, "comes from a git repository");
+                return refuse(name, said!("comes from a git repository"));
             }
             let other = |r: &toml::Value| r.as_str() != Some("crates-io");
             if dep.get("registry-index").is_some() || dep.get("registry").is_some_and(other) {
-                return refuse(name, "comes from another registry");
+                return refuse(name, said!("comes from another registry"));
             }
             if let Some(p) = dep.get("path").and_then(|p| p.as_str()) {
                 out.push((name.clone(), p.to_string()));
@@ -227,7 +223,7 @@ fn scan_dependencies(doc: &toml::Value, file: &str, out: &mut Vec<(String, Strin
         table(t)?;
         if source != "crates-io" && source != "https://github.com/rust-lang/crates.io-index" {
             if let Some(name) = t.as_table().and_then(|t| t.keys().next()) {
-                return refuse(name, "is a patch of a source other than crates.io");
+                return refuse(name, said!("is a patch of a source other than crates.io"));
             }
         }
     }
@@ -235,7 +231,7 @@ fn scan_dependencies(doc: &toml::Value, file: &str, out: &mut Vec<(String, Strin
         table(t)?;
         for (name, dep) in t.as_table().into_iter().flatten() {
             if dep.get("path").is_none() {
-                return refuse(name, "is replaced by something outside the repository");
+                return refuse(name, said!("is replaced by something outside the repository"));
             }
         }
     }
@@ -254,7 +250,7 @@ struct DownloadPackage {
 /// one of them a dependency with its exact version, and the lock entries as
 /// they are (so that a yanked but locked version still resolves). `None` when
 /// there is nothing to download.
-fn download_package(lock: &toml::Value) -> Result<Option<DownloadPackage>, String> {
+fn download_package(lock: &toml::Value) -> Result<Option<DownloadPackage>, Said> {
     use toml::{Table, Value};
     const NAME: &str = "koval-dependency-download";
     let plain = |s: &str, extra: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c));
@@ -268,7 +264,7 @@ fn download_package(lock: &toml::Value) -> Result<Option<DownloadPackage>, Strin
         let name = pkg.get("name").and_then(|v| v.as_str()).unwrap_or("");
         let version = pkg.get("version").and_then(|v| v.as_str()).unwrap_or("");
         if !plain(name, "-_") || !plain(version, ".-+") {
-            return Err("Cargo.lock has a package with an invalid name or version".to_string());
+            return Err(said!("Cargo.lock has a package with an invalid name or version"));
         }
         let mut dep = Table::new();
         dep.insert("package".into(), text(name));
@@ -307,7 +303,7 @@ fn download_package(lock: &toml::Value) -> Result<Option<DownloadPackage>, Strin
     }
     locked.insert("package".into(), Value::Array(packages));
 
-    let write = |t: &Table| toml::to_string(t).map_err(|_| "Cargo.lock cannot be processed".to_string());
+    let write = |t: &Table| toml::to_string(t).map_err(|_| said!("Cargo.lock cannot be processed"));
     Ok(Some(DownloadPackage { manifest: write(&manifest)?, lock: write(&locked)? }))
 }
 
@@ -335,7 +331,7 @@ pub(crate) fn host_sysroot() -> Result<PathBuf, String> {
                 .env_remove("RUSTC_WRAPPER")
                 .current_dir("/")
                 .output()
-                .map_err(|e| format!("Cannot run rustc to find the toolchain: {}", e))?;
+                .map_err(|e| format!("Cannot run rustc to find the toolchain: {e}"))?;
             if !out.status.success() {
                 return Err("rustc --print sysroot failed".to_string());
             }
@@ -421,7 +417,7 @@ struct Job<'a> {
 
 /// Runs cargo in the sandbox. What cargo writes on stderr quotes the checkout
 /// and the network, so it goes to the server's log; the caller gets `failure`.
-fn sandboxed_cargo(job: &Job, phase: Phase, cargo_args: &[&str], failure: &str) -> Result<std::process::Output, String> {
+fn sandboxed_cargo(job: &Job, phase: Phase, cargo_args: &[&str], failure: &str) -> Result<std::process::Output, Said> {
     let left = job.clock.left()?;
     let mut args = bwrap_args(job.sysroot, phase, job.out_dir);
     let [prlimit, fsize, data, core, end] = crate::room::prlimit(&job.limits);
@@ -434,8 +430,8 @@ fn sandboxed_cargo(job: &Job, phase: Phase, cargo_args: &[&str], failure: &str) 
         .limits
         .guard(&[job.src, job.out_dir], |stop| run_watched("bwrap", &arg_refs, &HashMap::new(), Path::new("/"), left, Some(stop)))?
         .map_err(|e| match e.kind() {
-            std::io::ErrorKind::TimedOut => job.clock.over(),
-            _ => format!("Dependency fetch failed: {}", e),
+            std::io::ErrorKind::TimedOut => job.clock.over().into(),
+            _ => said!("Dependency fetch failed: {why}", why = e),
         })?;
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
@@ -444,15 +440,15 @@ fn sandboxed_cargo(job: &Job, phase: Phase, cargo_args: &[&str], failure: &str) 
         eprintln!("cargo {} in {} failed ({}): {}", cargo_args[0], job.out_dir.display(), output.status, tail.trim());
         // bwrap itself was refused (often by the system's limit on user namespaces): not the project's fault
         if err.trim_start().starts_with("bwrap:") {
-            return Err("The server cannot make the sandbox that fetches dependencies (bwrap); its administrator: deploy/setup.sh --check".to_string());
+            return Err(said!("The server cannot make the sandbox that fetches dependencies (bwrap); its administrator: deploy/setup.sh --check"));
         }
-        return Err(failure.to_string());
+        return Err(Said::stored(failure));
     }
     Ok(output)
 }
 
 /// Downloads what `lock` takes from crates.io into `out_dir/cargo-home`.
-fn download(job: &Job, lock: &toml::Value) -> Result<(), String> {
+fn download(job: &Job, lock: &toml::Value) -> Result<(), Said> {
     let Some(package) = download_package(lock)? else {
         return Ok(());
     };
@@ -461,7 +457,7 @@ fn download(job: &Job, lock: &toml::Value) -> Result<(), String> {
         .and_then(|_| std::fs::write(dir.join("Cargo.toml"), package.manifest))
         .and_then(|_| std::fs::write(dir.join("Cargo.lock"), package.lock))
         .and_then(|_| std::fs::write(dir.join("lib.rs"), ""))
-        .map_err(|e| format!("Cannot prepare output directory: {}", e))?;
+        .map_err(|e| said!("Cannot prepare output directory: {why}", why = e))?;
     sandboxed_cargo(
         job,
         Phase::Download,
@@ -473,7 +469,7 @@ fn download(job: &Job, lock: &toml::Value) -> Result<(), String> {
 
 /// `cargo vendor` of the checkout from what was downloaded, without network.
 /// Returns the source replacement that cargo printed.
-fn vendor_offline(job: &Job) -> Result<String, String> {
+fn vendor_offline(job: &Job) -> Result<String, Said> {
     let output = sandboxed_cargo(
         job,
         Phase::Vendor(job.src),
@@ -486,14 +482,14 @@ fn vendor_offline(job: &Job) -> Result<String, String> {
 
 /// `timeout_secs` is the time for the whole source, what the fetch of the
 /// project and its submodules took included.
-pub fn vendor_dependencies(src: &Path, out_dir: &Path, timeout_secs: u64) -> Result<VendorResult, String> {
+pub fn vendor_dependencies(src: &Path, out_dir: &Path, timeout_secs: u64) -> Result<VendorResult, Said> {
     let clock = Clock::go_on(src, timeout_secs);
     let (lock, doc) = checked_lock(src)?;
-    let src = std::fs::canonicalize(src).map_err(|_| "Source directory is not accessible".to_string())?;
+    let src = std::fs::canonicalize(src).map_err(|_| said!("Source directory is not accessible"))?;
     let lock_sha256 = format!("{:x}", Sha256::digest(lock.as_bytes()));
 
-    std::fs::create_dir_all(out_dir.join("cargo-home")).map_err(|e| format!("Cannot prepare output directory: {}", e))?;
-    let out_dir = std::fs::canonicalize(out_dir).map_err(|_| "Output directory is not accessible".to_string())?;
+    std::fs::create_dir_all(out_dir.join("cargo-home")).map_err(|e| said!("Cannot prepare output directory: {why}", why = e))?;
+    let out_dir = std::fs::canonicalize(out_dir).map_err(|_| said!("Output directory is not accessible"))?;
     let sysroot = host_sysroot()?;
 
     let job = Job { sysroot: &sysroot, src: &src, out_dir: &out_dir, limits: Limits::from_env(), clock: &clock };
@@ -503,7 +499,7 @@ pub fn vendor_dependencies(src: &Path, out_dir: &Path, timeout_secs: u64) -> Res
     std::fs::remove_dir_all(out_dir.join("cargo-home")).ok();
     // A project without dependencies vendors nothing; the build still gets an
     // (empty) vendor directory so the guest configuration is uniform.
-    std::fs::create_dir_all(out_dir.join("vendor")).map_err(|e| format!("Cannot create vendor directory: {}", e))?;
+    std::fs::create_dir_all(out_dir.join("vendor")).map_err(|e| said!("Cannot create vendor directory: {why}", why = e))?;
     Ok(VendorResult {
         vendor_dir: out_dir.join("vendor"),
         cargo_config: rewrite_source_config(&stdout)?,
@@ -513,7 +509,7 @@ pub fn vendor_dependencies(src: &Path, out_dir: &Path, timeout_secs: u64) -> Res
 
 /// Takes the snippet printed by `cargo vendor` and points every vendored
 /// directory at the guest path. Rejects anything but crates.io replacement.
-fn rewrite_source_config(printed: &str) -> Result<String, String> {
+fn rewrite_source_config(printed: &str) -> Result<String, Said> {
     if printed.trim().is_empty() {
         return Ok(String::new());
     }
@@ -523,14 +519,14 @@ fn rewrite_source_config(printed: &str) -> Result<String, String> {
         if t.starts_with("directory") {
             out.push_str(&format!("directory = \"{}\"\n", GUEST_VENDOR_DIR));
         } else if t.starts_with("git =") || t.starts_with("registry =") || t.starts_with("[source.\"") {
-            return Err("cargo vendor reported a non-crates.io source".to_string());
+            return Err(said!("cargo vendor reported a non-crates.io source"));
         } else {
             out.push_str(line);
             out.push('\n');
         }
     }
     if !out.contains("[source.crates-io]") || !out.contains(GUEST_VENDOR_DIR) {
-        return Err("cargo vendor did not print a source replacement".to_string());
+        return Err(said!("cargo vendor did not print a source replacement"));
     }
     Ok(out)
 }
@@ -602,7 +598,7 @@ mod tests {
             "git+https://169.254.169.254/x.git#abcdef",
         ));
         let e = check_lockfile(&d.0).unwrap_err();
-        assert!(e.contains("itoa") && e.contains("not allowed"), "{}", e);
+        assert!(e.contains("itoa") && e.contains("not allowed"), "{:?}", e);
     }
 
     #[test]
@@ -613,7 +609,7 @@ mod tests {
             "registry+https://evil.example/index",
         ));
         let e = check_lockfile(&d.0).unwrap_err();
-        assert!(e.contains("itoa"), "{}", e);
+        assert!(e.contains("itoa"), "{:?}", e);
     }
 
     #[test]
@@ -631,7 +627,7 @@ mod tests {
         let d = fixture();
         d.write("Cargo.toml", &format!("{}outside = {{ path = \"../outside\" }}\n", MANIFEST));
         let e = check_lockfile(&d.0).unwrap_err();
-        assert!(e.contains("'outside' in Cargo.toml") && e.contains("outside the repository"), "{e}");
+        assert!(e.contains("'outside' in Cargo.toml") && e.contains("outside the repository"), "{e:?}");
     }
 
     #[test]
@@ -643,7 +639,7 @@ mod tests {
             "[package]\nname=\"m\"\nversion=\"0.1.0\"\n\n[target.'cfg(unix)'.build-dependencies]\nx = { path = \"../../outside\" }\n",
         );
         let e = check_lockfile(&d.0).unwrap_err();
-        assert!(e.contains("'x' in m/Cargo.toml") && e.contains("outside the repository"), "{e}");
+        assert!(e.contains("'x' in m/Cargo.toml") && e.contains("outside the repository"), "{e:?}");
     }
 
     #[test]
@@ -778,7 +774,7 @@ mod tests {
         ));
         let out = TestDir::new();
         let e = vendor_dependencies(&d.0, &out.0, 60).unwrap_err();
-        assert!(e.contains("not allowed"), "{}", e);
+        assert!(e.contains("not allowed"), "{:?}", e);
         assert!(!out.0.join("vendor").exists());
     }
 
@@ -809,8 +805,8 @@ mod tests {
         d.write("Cargo.toml", &format!("{BARE}[dependencies]\nelsewhere = {{ git = \"http://127.0.0.1:{port}/r\" }}\n"));
         let out = TestDir::new();
         let e = vendor_dependencies(&d.0, &out.0, 60).unwrap_err();
-        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0, "{e}");
-        assert!(e.contains("'elsewhere'") && e.contains("crates.io") && !e.contains("127.0.0.1"), "{e}");
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0, "{e:?}");
+        assert!(e.contains("'elsewhere'") && e.contains("crates.io") && !e.contains("127.0.0.1"), "{e:?}");
     }
 
     #[test]
@@ -833,7 +829,7 @@ mod tests {
             d.write("Cargo.toml", &format!("{BARE}{root}"));
             d.write("m/Cargo.toml", &format!("[package]\nname = \"m\"\nversion = \"0.1.0\"\n{member}"));
             let e = check_lockfile(&d.0).expect_err(root);
-            assert!(e.contains("bad") && e.contains("crates.io") && !e.contains("example.invalid"), "{root}: {e}");
+            assert!(e.contains("bad") && e.contains("crates.io") && !e.contains("example.invalid"), "{root}: {e:?}");
         }
     }
 
@@ -856,7 +852,7 @@ mod tests {
             "git+https://user:secretword@example.invalid/x.git#abc",
         ));
         let e = check_lockfile(&d.0).unwrap_err();
-        assert!(e.contains("itoa") && e.contains("git") && !e.contains("secretword"), "{e}");
+        assert!(e.contains("itoa") && e.contains("git") && !e.contains("secretword"), "{e:?}");
     }
 
     #[test]
@@ -866,8 +862,8 @@ mod tests {
         d.write("Cargo.toml", "[package]\nname = \"sentinel word\"\nversion = \"0.1.0\"\n");
         let out = TestDir::new();
         let e = vendor_dependencies(&d.0, &out.0, 60).unwrap_err();
-        assert!(!e.contains("sentinel") && !e.contains("Cargo.toml:"), "{e}");
-        assert!(e.contains("Cargo.lock"), "{e}");
+        assert!(!e.contains("sentinel") && !e.contains("Cargo.toml:"), "{e:?}");
+        assert!(e.contains("Cargo.lock"), "{e:?}");
     }
 
     /// The checks aside: the step that reads the checkout has no network.

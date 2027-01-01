@@ -145,7 +145,7 @@ pub async fn allow_handler(State(state): State<AppState>, Extension(caller): Ext
         Err(r) => return r,
     };
     if let Err(e) = crate::worker::validate_project_url(&q.program.project).and_then(|()| crate::source::check_request(&q.program.project)) {
-        return err(StatusCode::BAD_REQUEST, e);
+        return err(StatusCode::BAD_REQUEST, &*e);
     }
     let names = [&q.program.package, &q.program.binary];
     if names.into_iter().flatten().any(|n| !super::build::is_valid_cargo_name(n)) {

@@ -1386,6 +1386,25 @@ fn installer_shows_messages_without_a_full_od() {
     assert!(!r.out.chars().any(|c| c.is_control() && c != '\n'), "{:?}", r.out);
 }
 
+/// The reason in the language of the system, and the English when the server has no other.
+#[test]
+fn installer_says_why_a_build_failed_in_polish() {
+    for shell in shells() {
+        for (both, lang, want) in [(true, "pl_PL.UTF-8", "odrzucono 'x': za duży"), (true, "en", "refused: too large"), (false, "pl", "refused: too large")] {
+            let m = Machine::new(shell);
+            let mut served = Served::of(&good());
+            let mut status = serde_json::json!({"status": "failed", "error_msg": "refused: too large"});
+            if both {
+                status["error_msg_pl"] = "odrzucono 'x': za duży".into();
+            }
+            served.status = Some(status.to_string());
+            let r = m.run(served, &[("KOVAL_LANG", lang)]);
+            assert!(!r.ok && r.out.contains(want), "{shell:?} {lang}: {}", r.out);
+            assert_eq!(r.out.contains("refused"), want.contains("refused"), "{shell:?} {lang}: {}", r.out);
+        }
+    }
+}
+
 // --- libraries, headers and other files that are already there ---
 
 impl Machine {

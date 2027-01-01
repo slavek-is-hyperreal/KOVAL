@@ -853,7 +853,7 @@ fn what_an_image_says_of_itself_is_read_in_the_sandbox() {
     // read once from the right one holds.
     let (good, other) = (dir.join("good.squashfs"), image("other", Some(&identity("def"))));
     let refused = ask_for(&other, &"0".repeat(96)).unwrap_err();
-    assert!(refused.starts_with(CODE) && refused.contains("not the ones that were authorized"), "{refused}");
+    assert!(refused.starts_with(CODE) && refused.contains("not the ones that were authorized"), "{refused:?}");
     let sha384 = sha384_of(&good);
     std::fs::copy(&other, &good).unwrap();
     assert_eq!(ask_for(&good, &sha384).unwrap().unwrap().commit, "abc");

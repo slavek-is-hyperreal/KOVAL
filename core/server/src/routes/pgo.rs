@@ -50,7 +50,7 @@ pub async fn upload_profiles_handler(
 
     // A job stored by an older server may have an address that is refused now.
     if let Err(e) = crate::source::check_request(&job_details.project) {
-        return crate::apierr::err(StatusCode::BAD_REQUEST, e);
+        return crate::apierr::err(StatusCode::BAD_REQUEST, &*e);
     }
 
     // 4. The optimized build is configured like the instrumented one, or the

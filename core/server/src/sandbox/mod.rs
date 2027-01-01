@@ -147,7 +147,7 @@ impl Pass {
 
     fn copy(&self, to: &Path) -> Result<(), String> {
         match &self.disk {
-            PassDisk::Plugin(p) => p.copy(to),
+            PassDisk::Plugin(p) => p.copy(to).map_err(String::from),
             #[cfg(test)]
             PassDisk::File(f) => std::fs::copy(f, to).map(drop).map_err(|e| e.to_string()),
         }

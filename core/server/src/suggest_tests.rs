@@ -354,8 +354,8 @@ fn a_make_variable_gets_the_value_its_test_wants() {
 }
 
 #[test]
-fn advice_is_not_signed() {
-    let doc = for_signing(r#"{"schema":1,"notes":[{"kind":"cpu_of_build_machine"}],"suggestions":{"proven":false}}"#).unwrap();
+fn advice_and_translations_are_not_signed() {
+    let doc = for_signing(r#"{"schema":1,"notes":[{"kind":"cpu_of_build_machine"}],"suggestions":{"proven":false},"texts":[{"en":"a","pl":"b"}]}"#).unwrap();
     assert_eq!(doc, serde_json::json!({"schema": 1, "notes": [{"kind": "cpu_of_build_machine"}]}));
 }
 
@@ -528,7 +528,7 @@ fn a_failed_build_gets_the_table_of_its_downloads() {
     let table = s.tables["fetch"].as_array().unwrap();
     assert_eq!(table.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["had", "new"], "{table:?}");
     let recipe = toml::to_string(&s.tables).unwrap();
-    crate::recipe::validate(&recipe).unwrap_or_else(|e| panic!("{e}\n{recipe}"));
+    crate::recipe::validate(&recipe).unwrap_or_else(|e| panic!("{e:?}\n{recipe}"));
     assert!(s.text().contains("[[fetch]] tag https://example.com/x  # no_commit"), "{}", s.text());
     assert!(ask(vec![get("had", None, None)], true).is_none(), "named already");
     // Empty directories of submodules are a likely reason of a failure: said then too.

@@ -27,6 +27,7 @@
 //!
 //! The files are read in a child process (`isaguard::ask`, [`examine`]).
 
+use crate::said::{said, Said};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -309,13 +310,13 @@ struct RawToml {
     swarog_ext: Option<RawTable>,
 }
 
-fn err(m: impl std::fmt::Display) -> String {
-    format!("{}: koval.toml [swarog_ext]: {}", CODE_ORACLE, m)
+fn err(m: impl Into<Said>) -> Said {
+    said!("{code}: koval.toml [swarog_ext]: {what}", code = CODE_ORACLE, what = m.into())
 }
 
 /// Parses `[swarog_ext]` (a second parse of `koval.toml`). `Ok(None)`: no
 /// table or no rules; nothing is ever enabled by default.
-pub fn parse_policy(raw_toml: &str, rules: &[LinkRule]) -> Result<Option<Policy>, String> {
+pub fn parse_policy(raw_toml: &str, rules: &[LinkRule]) -> Result<Option<Policy>, Said> {
     let f: RawToml = toml::from_str(raw_toml).map_err(|e| err(e.message()))?;
     let Some(t) = f.swarog_ext else { return Ok(None) };
     let link = t.link.unwrap_or_default();
@@ -326,21 +327,21 @@ pub fn parse_policy(raw_toml: &str, rules: &[LinkRule]) -> Result<Option<Policy>
         return Ok(None);
     }
     if link.len() > MAX_RULES {
-        return Err(err(format!("link: at most {} rules", MAX_RULES)));
+        return Err(err(said!("link: at most {max_rules} rules", max_rules = MAX_RULES)));
     }
     for (i, id) in link.iter().enumerate() {
         if !rules.iter().any(|r| &r.id == id) {
             let known: Vec<&str> = rules.iter().map(|r| r.id.as_str()).collect();
-            return Err(err(format!("link: unknown rule {:?} (known: {})", id.chars().take(64).collect::<String>(), known.join(", "))));
+            return Err(err(said!("link: unknown rule {chars} (known: {known})", chars = format!("{:?}", id.chars().take(64).collect::<String>()), known = known.join(", "))));
         }
         if link[..i].contains(id) {
-            return Err(err(format!("link: {:?} is listed twice", id)));
+            return Err(err(said!("link: {value} is listed twice", value = format!("{:?}", id))));
         }
     }
     let on_unredirected = match t.on_unredirected.as_deref() {
         None | Some("error") => OnUnredirected::Error,
         Some("warn") => OnUnredirected::Warn,
-        Some(o) => return Err(err(format!("on_unredirected: expected \"error\" or \"warn\", not {:?}", o.chars().take(32).collect::<String>()))),
+        Some(o) => return Err(err(said!("on_unredirected: expected \"error\" or \"warn\", not {chars}", chars = format!("{:?}", o.chars().take(32).collect::<String>())))),
     };
     Ok(Some(Policy { link, on_unredirected }))
 }
@@ -358,23 +359,23 @@ pub struct Plan {
 /// Checks the enabled rules against the job. `languages` are the source
 /// languages of the build that rules can name (C/C++ builds mix both); none
 /// means the build takes no link rules.
-pub fn plan(policy: Policy, all: &[LinkRule], languages: &[&str], target: Option<&str>, in_vm: bool) -> Result<Plan, String> {
+pub fn plan(policy: Policy, all: &[LinkRule], languages: &[&str], target: Option<&str>, in_vm: bool) -> Result<Plan, Said> {
     if !in_vm {
         return Err(err("link rules run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev"));
     }
     let target = target.unwrap_or("x86_64-unknown-linux-gnu");
     let mut rules = Vec::new();
     for id in &policy.link {
-        let r = all.iter().find(|r| &r.id == id).ok_or_else(|| err(format!("unknown rule {:?}", id)))?;
+        let r = all.iter().find(|r| &r.id == id).ok_or_else(|| err(said!("unknown rule {value}", value = format!("{:?}", id))))?;
         if !r.when.languages.iter().any(|l| languages.contains(&l.as_str())) {
-            return Err(err(format!("rule {} applies to C/C++ builds only (languages: {})", id, r.when.languages.join(", "))));
+            return Err(err(said!("rule {value} applies to C/C++ builds only (languages: {languages})", value = id, languages = r.when.languages.join(", "))));
         }
         if !r.when.targets.iter().any(|t| t == target) {
-            return Err(err(format!("rule {} does not apply to the target {} (targets: {})", id, target, r.when.targets.join(", "))));
+            return Err(err(said!("rule {value} does not apply to the target {target} (targets: {targets})", value = id, target, targets = r.when.targets.join(", "))));
         }
         // The C image is Debian with glibc; the rule core knows no other libc.
         if r.when.libc != "glibc" {
-            return Err(err(format!("rule {} needs libc {}", id, r.when.libc)));
+            return Err(err(said!("rule {value} needs libc {libc}", value = id, libc = r.when.libc)));
         }
         rules.push(r.clone());
     }
@@ -637,7 +638,7 @@ pub struct Report {
     /// At most [`MAX_NAMED`]; `not_examined_total` counts all.
     pub not_examined: Vec<NotExamined>,
     pub not_examined_total: u64,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Said>,
 }
 
 fn read_small(p: &Path, max: u64) -> Option<String> {
@@ -746,7 +747,7 @@ enum Examined {
     Not(&'static str),
 }
 
-fn sites_of(path: &Path, symbols: &[&str]) -> Result<Examined, String> {
+fn sites_of(path: &Path, symbols: &[&str]) -> Result<Examined, Said> {
     use std::io::Read;
     use swarog_doctor::elf;
     let show = |e: std::io::Error| format!("Failed to read build outputs: {}", e);
@@ -824,7 +825,7 @@ fn ask(plan: &Plan, out_dir: &Path, symbols: Option<Vec<String>>) -> Result<Answ
     let checks = plan.checks().map(|(rule, _, _, c)| Asked { rule, symbol: c.symbol.clone(), compare: c.compare }).collect();
     let answer: Answer = isaguard::ask(out_dir, &isaguard::Question::Link(Question { checks, symbols }))?;
     if answer.oracles.len() != plan.checks().count() {
-        return Err(Failure { message: "the oracle results could not be checked: an answer is missing".to_string(), broken: true });
+        return Err(Failure { message: said!("the oracle results could not be checked: an answer is missing"), broken: true });
     }
     Ok(answer)
 }
@@ -833,21 +834,14 @@ fn ask(plan: &Plan, out_dir: &Path, symbols: Option<Vec<String>>) -> Result<Answ
 type OracleRun = (BTreeMap<usize, Vec<OracleResult>>, BTreeMap<String, Code>);
 
 /// `Err` when a check did not pass.
-fn judge_oracles(plan: &Plan, tested: Vec<Tested>) -> Result<OracleRun, String> {
+fn judge_oracles(plan: &Plan, tested: Vec<Tested>) -> Result<OracleRun, Said> {
     let cases = cmp3_cases();
     let cases_sha256 = sha256_hex(&cmp3_encode(&cases));
     let (mut results, mut code): OracleRun = Default::default();
     for ((i, r, o, c), t) in plan.checks().zip(tested) {
         if t.verdict != "pass" {
-            return Err(format!(
-                "rule {}: the oracle of {} ({:?}, {} cases) {}: {}",
-                r.id,
-                c.symbol,
-                c.compare,
-                cases.len(),
-                if t.verdict == "mismatch" { "found a difference" } else { "gave no verdict" },
-                t.detail.unwrap_or_default()
-            ));
+            let what = if t.verdict == "mismatch" { said!("found a difference") } else { said!("gave no verdict") };
+            return Err(said!("rule {id}: the oracle of {symbol} ({compare}, {count} cases) {what}: {detail}", id = r.id, symbol = c.symbol, compare = format!("{:?}", c.compare), count = cases.len(), what, detail = t.detail.unwrap_or_default()));
         }
         code.extend(t.code.map(|h| (c.symbol.clone(), h)));
         results.entry(i).or_default().push(OracleResult {
@@ -865,11 +859,11 @@ fn judge_oracles(plan: &Plan, tested: Vec<Tested>) -> Result<OracleRun, String> 
 }
 
 /// `a, b, c and 5 more`.
-fn named(files: &[&str], total: u64) -> String {
+fn named(files: &[&str], total: u64) -> Said {
     let list = files[..files.len().min(5)].join(", ");
     match total - files.len().min(5) as u64 {
-        0 => list,
-        more => format!("{list} and {more} more"),
+        0 => list.into(),
+        more => said!("{list} and {more} more", list, more),
     }
 }
 
@@ -877,30 +871,30 @@ fn named(files: &[&str], total: u64) -> String {
 /// function and the first difference. `None` when every oracle passes: a
 /// project's own build can end with the same status, and the job then fails
 /// with its build log as any failed build does.
-pub fn stopped_before_build(plan: &Plan, out_dir: &Path) -> Option<String> {
+pub fn stopped_before_build(plan: &Plan, out_dir: &Path) -> Option<Said> {
     ask(plan, out_dir, None)
-        .map_err(String::from)
+        .map_err(Said::from)
         .and_then(|a| judge_oracles(plan, a.oracles))
         .err()
-        .map(|why| format!("{}: SWARog Ext link rules: stopped before the build: {}", CODE_ORACLE, why))
+        .map(|why| said!("{code}: SWARog Ext link rules: stopped before the build: {why}", code = CODE_ORACLE, why))
 }
 
 /// The job's error when a replacement did not compile (the guest says so in
 /// its log before the build starts).
-pub fn replacement_failed(guest_exit: Option<i32>, guest_log: &str) -> Option<String> {
+pub fn replacement_failed(guest_exit: Option<i32>, guest_log: &str) -> Option<Said> {
     let line = guest_log.lines().find(|l| l.starts_with("swarog-ext: the replacement of rule") && l.contains("does not compile"))?;
-    (guest_exit == Some(5)).then(|| format!("{}: SWARog Ext link rules: stopped before the build: {}", CODE_ORACLE, line.chars().take(200).collect::<String>()))
+    (guest_exit == Some(5)).then(|| said!("{code}: SWARog Ext link rules: stopped before the build: {chars}", code = CODE_ORACLE, chars = line.chars().take(200).collect::<String>()))
 }
 
 /// Reads the guest's results from a returned output directory, analyses
 /// the returned binaries and decides. `Err` is the job's error message.
-pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String> {
-    let fail = |code: &str, m: String| format!("{}: SWARog Ext link rules: {}", code, m);
+pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, Said> {
+    let fail = |code: &str, m: Said| said!("{code}: SWARog Ext link rules: {what}", code, what = m);
     let all_symbols: Vec<String> = plan.rules.iter().flat_map(|r| r.symbols.iter().cloned()).collect();
     let answer = ask(plan, out_dir, Some(all_symbols)).map_err(|e| fail(CODE_ORACLE, e.message))?;
     let libs = match answer.libs {
-        Some(l) => l.map_err(|e| fail(CODE_ORACLE, format!("library list rejected: {}", e)))?,
-        None => return Err(fail(CODE_ORACLE, "the guest reported no library list (see the job log)".into())),
+        Some(l) => l.map_err(|e| fail(CODE_ORACLE, said!("library list rejected: {why}", why = e)))?,
+        None => return Err(fail(CODE_ORACLE, said!("the guest reported no library list (see the job log)"))),
     };
     let mut claimed: BTreeMap<String, Vec<LibraryUse>> = BTreeMap::new();
     for (program, library) in libs {
@@ -918,13 +912,9 @@ pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String
     };
     if report.not_examined_total > 0 {
         let files: Vec<&str> = report.not_examined.iter().map(|f| f.file.as_str()).collect();
-        report.warnings.push(format!(
-            "calls were not looked for in {} returned file(s) that are not linked programs or libraries: {} (see swarog_ext.link.not_examined)",
-            report.not_examined_total,
-            named(&files, report.not_examined_total)
-        ));
+        report.warnings.push(said!("calls were not looked for in {count} returned file(s) that are not linked programs or libraries: {files} (see swarog_ext.link.not_examined)", count = report.not_examined_total, files = named(&files, report.not_examined_total)));
     }
-    let mut not_redirected: Vec<String> = Vec::new();
+    let mut not_redirected: Vec<Said> = Vec::new();
     for (i, r) in plan.rules.iter().enumerate() {
         let mut rr = RuleReport {
             id: r.id.clone(),
@@ -948,10 +938,7 @@ pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String
             }
             if !fs.problems.is_empty() {
                 let list = if replaces { &mut not_redirected } else { &mut report.warnings };
-                list.push(format!(
-                    "rule {}: {}: the file cannot be read in full, so calls of {} may be missing here: {}",
-                    r.id, file, r.symbols.join(", "), fs.problems.join("; ")
-                ));
+                list.push(said!("rule {id}: {file}: the file cannot be read in full, so calls of {symbols} may be missing here: {problems}", id = r.id, file, symbols = r.symbols.join(", "), problems = fs.problems.join("; ")));
             }
             // Without a symbol table nobody knows whether the replacement is there.
             if !(syms.iter().any(|s| s.used() || fs.wrapper_code.contains_key(&s.symbol)) || !fs.problems.is_empty() || (replaces && fs.stripped)) {
@@ -961,7 +948,7 @@ pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String
                 // The replacement in the binary must be the code in the driver.
                 s.replacement_code = Some(match (fs.wrapper_code.get(&s.symbol), tested_code.get(&s.symbol)) {
                     (Some(bin), Some(tested)) if bin.len() == 1 && bin.contains(tested) => ReplacementCode::SameAsDriver,
-                    (Some(_), _) => return Err(fail(CODE_ORACLE, format!("rule {}: {}: __wrap_{} is not the code the oracle tested", r.id, file, s.symbol))),
+                    (Some(_), _) => return Err(fail(CODE_ORACLE, said!("rule {id}: {file}: __wrap_{symbol} is not the code the oracle tested", id = r.id, file, symbol = s.symbol))),
                     (None, _) if fs.stripped || !fs.problems.is_empty() => ReplacementCode::NotCompared,
                     (None, _) => ReplacementCode::NotNamed,
                 });
@@ -971,7 +958,7 @@ pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String
                 if s.original > 0 || s.imported {
                     let why = if s.defined { "the binary defines it itself (calls inside that object file are not redirected)" } else { "the call was linked without the rule's --wrap (does the build use LDFLAGS?)" };
                     let list: Vec<String> = s.original_sites.iter().map(site_text).collect();
-                    not_redirected.push(format!("rule {}: {}: {} call(s) of {} still reach the original: {}; {}", r.id, file, s.original, s.symbol, why, if list.is_empty() { "sites unknown (stripped)".to_string() } else { list.join(", ") }));
+                    not_redirected.push(said!("rule {id}: {file}: {original} call(s) of {symbol} still reach the original: {why}; {places}", id = r.id, file, original = s.original, symbol = s.symbol, why, places = if list.is_empty() { said!("sites unknown (stripped)") } else { list.join(", ").into() }));
                 }
             }
             if r.action == Action::Detect {
@@ -979,35 +966,30 @@ pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String
                     rr.sites += s.original;
                     if s.original > 0 || s.imported {
                         let list: Vec<String> = s.original_sites.iter().map(site_text).collect();
-                        report.warnings.push(format!("rule {} (detect): {}: {} call(s) of {} ({}): {}", r.id, file, s.original, s.symbol, r.reason.as_deref().unwrap_or(""), if list.is_empty() { "sites unknown (stripped)".to_string() } else { list.join(", ") }));
+                        report.warnings.push(said!("rule {id} (detect): {file}: {original} call(s) of {symbol} ({reason}): {places}", id = r.id, file, original = s.original, symbol = s.symbol, reason = r.reason.as_deref().unwrap_or(""), places = if list.is_empty() { said!("sites unknown (stripped)") } else { list.join(", ").into() }));
                     }
                 }
             }
             let libraries: Vec<LibraryUse> = claimed.get(file).into_iter().flatten().filter(|l| r.symbols.contains(&l.symbol)).cloned().collect();
             if r.action == Action::Replace {
                 for l in &libraries {
-                    report.warnings.push(format!("rule {}: {}: the shared library {} calls {} itself; those calls are not redirected (guest claim)", r.id, file, l.library, l.symbol));
+                    report.warnings.push(said!("rule {id}: {file}: the shared library {library} calls {symbol} itself; those calls are not redirected (guest claim)", id = r.id, file, library = l.library, symbol = l.symbol));
                 }
             }
             rr.binaries.push(BinarySites { file: file.clone(), stripped: fs.stripped, symbols: syms, libraries, problems: fs.problems.clone() });
         }
         if !without_names.is_empty() {
-            report.warnings.push(format!(
-                "rule {}: not checked in {} returned file(s) without a symbol table: whether the replacement is there, whether it is the tested code, \
-                 and the calls that reach it: {}",
-                r.id,
-                without_names.len(),
-                named(&without_names, without_names.len() as u64)
-            ));
+            report.warnings.push(said!("rule {id}: not checked in {count} returned file(s) without a symbol table: whether the replacement is there, whether it is the tested code, \
+                 and the calls that reach it: {files}", id = r.id, count = without_names.len(), files = named(&without_names, without_names.len() as u64)));
         }
         if r.action == Action::Replace && rr.sites == 0 {
-            report.warnings.push(format!("rule {}: no call in the returned binaries reaches the replacement", r.id));
+            report.warnings.push(said!("rule {id}: no call in the returned binaries reaches the replacement", id = r.id));
         }
         report.rules.push(rr);
     }
     if !not_redirected.is_empty() {
         if plan.policy.on_unredirected == OnUnredirected::Error {
-            return Err(fail(CODE_NOT_REDIRECTED, format!("calls not redirected (set [swarog_ext] on_unredirected = \"warn\" to accept):\n{}", not_redirected.join("\n"))));
+            return Err(fail(CODE_NOT_REDIRECTED, said!("calls not redirected (set [swarog_ext] on_unredirected = \"warn\" to accept):\n{calls}", calls = Said::join(&not_redirected, "\n"))));
         }
         report.warnings.extend(not_redirected);
     }
@@ -1116,7 +1098,7 @@ mod tests {
             ("ir = [\"x\"]", "unknown field"),
         ] {
             let e = parse_policy(&format!("[swarog_ext]\n{}\n", t), &r).unwrap_err();
-            assert!(e.starts_with("KV-B0009") && e.contains(want), "{}: {}", t, e);
+            assert!(e.starts_with("KV-B0009") && e.contains(want), "{:?}: {:?}", t, e);
         }
     }
 
@@ -1246,7 +1228,7 @@ mod tests {
             if st == Some(ORACLE_EXIT) {
                 let e = stopped_before_build(&pl, &out).expect("a failing oracle");
                 std::fs::remove_dir_all(&root).ok();
-                return Err(e);
+                return Err(e.into());
             }
             assert_eq!(st, Some(0), "{}", name);
             if let Some(s) = swap {
@@ -1269,7 +1251,7 @@ mod tests {
             assert_eq!(phase("libs"), Some(0));
             let r = report_from_outputs(&pl, &out);
             std::fs::remove_dir_all(&root).ok();
-            r
+            r.map_err(String::from)
         };
         let toml = std::fs::read_to_string(fixture.join("koval.toml")).unwrap();
         let r = run("good", &rules(), &toml, true, None).unwrap();
@@ -1374,7 +1356,7 @@ mod tests {
     fn record(d: &Path, on_unredirected: &str) -> Result<serde_json::Value, String> {
         let toml = format!("[swarog_ext]\nlink = [\"ct-memcmp\"]\non_unredirected = \"{on_unredirected}\"\n");
         let pl = plan(parse_policy(&toml, &rules()).unwrap().unwrap(), &rules(), C, None, true).unwrap();
-        report_from_outputs(&pl, d).map(|r| serde_json::to_value(r).unwrap())
+        report_from_outputs(&pl, d).map(|r| serde_json::to_value(r).unwrap()).map_err(String::from)
     }
 
     fn memcmp_of<'a>(r: &'a serde_json::Value, file: &str) -> &'a serde_json::Value {

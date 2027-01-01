@@ -5,6 +5,7 @@
 //! the guest image has no meson. The guest has no network: what a build would
 //! download is in the repository, or `[[fetch]]` names it ([`crate::fetched`]).
 
+use crate::said::{said, Said};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -53,7 +54,7 @@ pub struct CDetection {
 
 pub struct CBackend;
 
-const MESON: &str = "meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile";
+const MESON: &str = koval_lang::known!("meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile");
 
 /// C and C++ as their plugin's manifest will describe them.
 static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
@@ -103,18 +104,18 @@ impl BuildBackend for CBackend {
         crate::ctarget::effective(requested, hardware)
     }
 
-    fn check_environment(&self, target: Option<&str>, in_vm: bool) -> Result<(), String> {
+    fn check_environment(&self, target: Option<&str>, in_vm: bool) -> Result<(), Said> {
         if !in_vm {
-            return Err("C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev".to_string());
+            return Err(said!("C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev"));
         }
         crate::ctarget::get(target).map(|_| ())
     }
 
-    fn root_image(&self, cfg: &Config) -> Result<Option<PathBuf>, String> {
-        cfg.rootfs_c.clone().map(Some).ok_or_else(|| "C/C++ builds need a root filesystem: set KOVAL_FC_ROOTFS_C".to_string())
+    fn root_image(&self, cfg: &Config) -> Result<Option<PathBuf>, Said> {
+        cfg.rootfs_c.clone().map(Some).ok_or_else(|| said!("C/C++ builds need a root filesystem: set KOVAL_FC_ROOTFS_C"))
     }
 
-    fn flags_key_suffix(&self, target: Option<&str>, hardware: &HardwareProfile, own_script: bool) -> Result<String, String> {
+    fn flags_key_suffix(&self, target: Option<&str>, hardware: &HardwareProfile, own_script: bool) -> Result<String, Said> {
         // The script decides how the flags reach the build; that of a plugin is
         // named by the plugin's digest.
         let mut out = if own_script { format!(";guest={}", crate::sandbox::guest_c_script_sha256()) } else { String::new() };
@@ -125,7 +126,7 @@ impl BuildBackend for CBackend {
         Ok(out)
     }
 
-    fn wrapper_flags(&self, target: Option<&str>, hardware: &HardwareProfile) -> Result<Vec<&'static str>, String> {
+    fn wrapper_flags(&self, target: Option<&str>, hardware: &HardwareProfile) -> Result<Vec<&'static str>, Said> {
         Ok(crate::ctarget::get(target)?.wrapper_flags(hardware))
     }
 
@@ -161,8 +162,8 @@ impl BuildBackend for CBackend {
         run_in_vm(cfg, v, c, fetched, vm_id, with_swarog)
     }
 
-    fn cmake_args(&self, detection: &Detection, raw_toml: &str, request: &[String]) -> Result<Vec<String>, String> {
-        let system = detection.system().ok_or("C/C++ backend given a non-C detection")?;
+    fn cmake_args(&self, detection: &Detection, raw_toml: &str, request: &[String]) -> Result<Vec<String>, Said> {
+        let system = detection.system().ok_or_else(|| said!("C/C++ backend given a non-C detection"))?;
         effective_cmake_args(system, raw_toml, request)
     }
 
@@ -172,10 +173,10 @@ impl BuildBackend for CBackend {
         system_of(file) != CBuildSystem::Other && !super::takes_build_options(src)
     }
 
-    fn detect(&self, _src: &Path, file: &str, binary: Option<&str>, _package: Option<&str>) -> Result<Option<Detection>, String> {
+    fn detect(&self, _src: &Path, file: &str, binary: Option<&str>, _package: Option<&str>) -> Result<Option<Detection>, Said> {
         if let Some(b) = binary {
             if b.is_empty() || b.contains('/') || b.contains('\0') || b.starts_with('.') {
-                return Err(format!("invalid binary name: {:?}", b));
+                return Err(said!("invalid binary name: {b}", b = format!("{:?}", b)));
             }
         }
         Ok(Some(Detection::C(CDetection { system: system_of(file), binary: binary.map(str::to_string), file: file.to_string() })))
@@ -188,7 +189,7 @@ impl BuildBackend for CBackend {
 
     fn build(&self, _req: &BuildRequest) -> Result<BuildOutput, BuildError> {
         Err(BuildError::Failed(
-            "C/C++ builds run only in the Firecracker sandbox; host builds are not supported".to_string(),
+            said!("C/C++ builds run only in the Firecracker sandbox; host builds are not supported"),
         ))
     }
 }
@@ -237,14 +238,14 @@ impl CFlags {
     /// single spaces, so a flag that itself contains whitespace is rejected
     /// (the build tools would split it). NUL bytes are rejected too; the guest
     /// reads these values as NUL-separated data and never through a shell.
-    pub fn env_pairs(&self) -> Result<Vec<(String, String)>, String> {
+    pub fn env_pairs(&self) -> Result<Vec<(String, String)>, Said> {
         let mut out = Vec::new();
         // CXXFLAGS contains the C flags first: `cflags` apply to both languages.
         let cxx: Vec<String> = self.cflags.iter().chain(self.cxxflags.iter()).cloned().collect();
         for (key, flags) in [("CFLAGS", &self.cflags), ("CXXFLAGS", &cxx), ("LDFLAGS", &self.ldflags)] {
             for f in flags.iter() {
                 if f.is_empty() || f.contains('\0') || f.chars().any(char::is_whitespace) {
-                    return Err(format!("invalid {} entry {:?}: flags must be non-empty tokens without whitespace or NUL", key, f));
+                    return Err(said!("invalid {key} entry {file}: flags must be non-empty tokens without whitespace or NUL", key, file = format!("{:?}", f)));
                 }
             }
             out.push((key.to_string(), flags.join(" ")));
@@ -347,7 +348,7 @@ struct CRuleFlags {
 /// TODO(merge with default-rules): once `ForgeRule` has `cflags`/`ldflags`
 /// and `BuildConfig` carries them, replace this by reading them from
 /// `forge::build_config` and delete the second parse of `koval.toml`.
-pub fn rule_flags(hardware: &HardwareProfile, parsed: &KovalToml, raw_toml: &str) -> Result<CFlags, String> {
+pub fn rule_flags(hardware: &HardwareProfile, parsed: &KovalToml, raw_toml: &str) -> Result<CFlags, Said> {
     let mut flags = CFlags::default();
     for (_, f) in rule_flags_by_rule(hardware, parsed, raw_toml)? {
         flags.append(&f);
@@ -356,8 +357,8 @@ pub fn rule_flags(hardware: &HardwareProfile, parsed: &KovalToml, raw_toml: &str
 }
 
 /// The flags of each matching rule that has any, with the rule's index.
-pub fn rule_flags_by_rule(hardware: &HardwareProfile, parsed: &KovalToml, raw_toml: &str) -> Result<Vec<(usize, CFlags)>, String> {
-    let extra: CRuleFile = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
+pub fn rule_flags_by_rule(hardware: &HardwareProfile, parsed: &KovalToml, raw_toml: &str) -> Result<Vec<(usize, CFlags)>, Said> {
+    let extra: CRuleFile = toml::from_str(raw_toml).map_err(|e| said!("Failed to parse koval.toml: {why}", why = e.message()))?;
     let mut out = Vec::new();
     for (index, (rule, extra)) in parsed.rules.iter().zip(extra.rules.iter()).enumerate() {
         if extra.cflags.is_none() && extra.cxxflags.is_none() && extra.ldflags.is_none() {
@@ -379,11 +380,11 @@ pub fn rule_flags_by_rule(hardware: &HardwareProfile, parsed: &KovalToml, raw_to
 }
 
 /// Checks the flags of every rule, whichever CPU it is for.
-pub fn check_rule_flags(raw_toml: &str) -> Result<(), String> {
-    let file: CRuleFile = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
+pub fn check_rule_flags(raw_toml: &str) -> Result<(), Said> {
+    let file: CRuleFile = toml::from_str(raw_toml).map_err(|e| said!("Failed to parse koval.toml: {why}", why = e.message()))?;
     for (i, r) in file.rules.into_iter().enumerate() {
         let flags = CFlags { cflags: r.cflags.unwrap_or_default(), cxxflags: r.cxxflags.unwrap_or_default(), ldflags: r.ldflags.unwrap_or_default() };
-        flags.env_pairs().map_err(|e| format!("koval.toml [[rules]] #{}: {}", i + 1, e))?;
+        flags.env_pairs().map_err(|e| said!("koval.toml [[rules]] #{i}: {why}", i = i + 1, why = e))?;
     }
     Ok(())
 }
@@ -409,7 +410,7 @@ pub const FLAG_VARIABLES: [&str; 3] = ["CFLAGS", "CXXFLAGS", "LDFLAGS"];
 /// Environment for the guest: the generic build-config environment plus the
 /// flag variables and the compiler choice (clang for PGO, gcc otherwise,
 /// unless the project's `koval.toml` already sets `CC`/`CXX`).
-pub fn guest_env(base: &HashMap<String, String>, flags: &CFlags, pgo: bool) -> Result<HashMap<String, String>, String> {
+pub fn guest_env(base: &HashMap<String, String>, flags: &CFlags, pgo: bool) -> Result<HashMap<String, String>, Said> {
     let mut env = base.clone();
     for (k, v) in flags.env_pairs()? {
         // A set but empty CFLAGS would take the place of a Makefile's
@@ -434,34 +435,34 @@ pub const CMAKE_ARGS_MAX: usize = 64;
 /// Splits a validated `-DNAME[:TYPE]=VALUE` argument into its variable name,
 /// or says what is wrong with it. Hand-rolled, equivalent to
 /// `^-D[A-Za-z_][A-Za-z0-9_]*(:(BOOL|STRING|PATH|FILEPATH))?=[A-Za-z0-9._+,/:=@-]*$`.
-fn cmake_arg_name(arg: &str) -> Result<&str, String> {
-    let rest = arg.strip_prefix("-D").ok_or("must start with -D")?;
+fn cmake_arg_name(arg: &str) -> Result<&str, Said> {
+    let rest = arg.strip_prefix("-D").ok_or_else(|| said!("must start with -D"))?;
     let name_len = rest
         .char_indices()
         .take_while(|(i, c)| c.is_ascii_alphabetic() || *c == '_' || (*i > 0 && c.is_ascii_digit()))
         .count();
     if name_len == 0 {
-        return Err("missing or malformed variable name".to_string());
+        return Err(said!("missing or malformed variable name"));
     }
     let name = &rest[..name_len];
     let rest = &rest[name_len..];
     let value = if let Some(typed) = rest.strip_prefix(':') {
-        let (ty, value) = typed.split_once('=').ok_or("missing =VALUE")?;
+        let (ty, value) = typed.split_once('=').ok_or_else(|| said!("missing =VALUE"))?;
         if !matches!(ty, "BOOL" | "STRING" | "PATH" | "FILEPATH") {
-            return Err(format!("type must be BOOL, STRING, PATH or FILEPATH, not {:?}", ty));
+            return Err(said!("type must be BOOL, STRING, PATH or FILEPATH, not {ty}", ty = format!("{:?}", ty)));
         }
         value
     } else {
-        rest.strip_prefix('=').ok_or("expected =VALUE after the variable name")?
+        rest.strip_prefix('=').ok_or_else(|| said!("expected =VALUE after the variable name"))?
     };
     if let Some(bad) = value
         .chars()
         .find(|c| !(c.is_ascii_alphanumeric() || ".+_,/:=@-".contains(*c)))
     {
-        return Err(format!("character {:?} is not allowed in the value (allowed: A-Z a-z 0-9 . _ + , / : = @ -)", bad));
+        return Err(said!("character {bad} is not allowed in the value (allowed: A-Z a-z 0-9 . _ + , / : = @ -)", bad = format!("{:?}", bad)));
     }
     if name.len() >= 6 && name[..6].eq_ignore_ascii_case("CMAKE_") {
-        return Err("variables starting with CMAKE_ are owned by Koval (compilers, flags, toolchain, prefix, build type)".to_string());
+        return Err(said!("variables starting with CMAKE_ are owned by Koval (compilers, flags, toolchain, prefix, build type)"));
     }
     Ok(name)
 }
@@ -470,18 +471,18 @@ fn cmake_arg_name(arg: &str) -> Result<&str, String> {
 /// them unchanged. Refuses `CMAKE_*` variables, duplicate variables, anything
 /// outside the allowed character set, more than 64 arguments and arguments over
 /// 256 bytes. The error names the offending argument.
-pub fn validate_cmake_args(args: &[String]) -> Result<Vec<String>, String> {
+pub fn validate_cmake_args(args: &[String]) -> Result<Vec<String>, Said> {
     if args.len() > CMAKE_ARGS_MAX {
-        return Err(format!("too many cmake_args: {} (at most {})", args.len(), CMAKE_ARGS_MAX));
+        return Err(said!("too many cmake_args: {count} (at most {cmake_args_max})", count = args.len(), cmake_args_max = CMAKE_ARGS_MAX));
     }
     let mut seen: Vec<&str> = Vec::new();
     for a in args {
         if a.len() > CMAKE_ARG_MAX_BYTES {
-            return Err(format!("invalid cmake arg {:?}: longer than {} bytes", truncate_for_error(a), CMAKE_ARG_MAX_BYTES));
+            return Err(said!("invalid cmake arg {shown}: longer than {cmake_arg_max_bytes} bytes", shown = format!("{:?}", truncate_for_error(a)), cmake_arg_max_bytes = CMAKE_ARG_MAX_BYTES));
         }
-        let name = cmake_arg_name(a).map_err(|e| format!("invalid cmake arg {:?}: {}", a, e))?;
+        let name = cmake_arg_name(a).map_err(|e| said!("invalid cmake arg {a}: {why}", a = format!("{:?}", a), why = e))?;
         if seen.contains(&name) {
-            return Err(format!("invalid cmake arg {:?}: variable {} is defined more than once", a, name));
+            return Err(said!("invalid cmake arg {a}: variable {name} is defined more than once", a = format!("{:?}", a), name));
         }
         seen.push(name);
     }
@@ -494,29 +495,26 @@ fn truncate_for_error(s: &str) -> String {
 
 /// `[c] cmake_args` of a `koval.toml` (second parse, like the rule flags;
 /// `forge` ignores the `[c]` table).
-pub fn toml_cmake_args(raw_toml: &str) -> Result<Vec<String>, String> {
+pub fn toml_cmake_args(raw_toml: &str) -> Result<Vec<String>, Said> {
     Ok(crate::options::c_table(raw_toml)?.cmake_args)
 }
 
 /// The CMake arguments a job builds with: `koval.toml` first, then the
 /// request's. The two lists are validated as one, so a request argument that
 /// redefines a variable of the file is a duplicate and refused.
-pub fn merge_cmake_args(from_toml: &[String], from_request: &[String]) -> Result<Vec<String>, String> {
-    validate_cmake_args(from_toml).map_err(|e| format!("koval.toml [c] cmake_args: {}", e))?;
-    validate_cmake_args(from_request).map_err(|e| format!("cmake_args of the request: {}", e))?;
+pub fn merge_cmake_args(from_toml: &[String], from_request: &[String]) -> Result<Vec<String>, Said> {
+    validate_cmake_args(from_toml).map_err(|e| said!("koval.toml [c] cmake_args: {why}", why = e))?;
+    validate_cmake_args(from_request).map_err(|e| said!("cmake_args of the request: {why}", why = e))?;
     let all: Vec<String> = from_toml.iter().chain(from_request.iter()).cloned().collect();
     validate_cmake_args(&all)
 }
 
 /// Effective CMake arguments of a C/C++ job; refused for build systems that
 /// have no CMake configure step (before any VM is started).
-pub fn effective_cmake_args(system: CBuildSystem, raw_toml: &str, from_request: &[String]) -> Result<Vec<String>, String> {
+pub fn effective_cmake_args(system: CBuildSystem, raw_toml: &str, from_request: &[String]) -> Result<Vec<String>, Said> {
     let merged = merge_cmake_args(&toml_cmake_args(raw_toml)?, from_request)?;
     if system != CBuildSystem::CMake && !merged.is_empty() {
-        return Err(format!(
-            "cmake_args are only supported for CMake projects, but this project builds with {}",
-            system.guest_name()
-        ));
+        return Err(said!("cmake_args are only supported for CMake projects, but this project builds with {name}", name = system.guest_name()));
     }
     Ok(merged)
 }
@@ -642,7 +640,7 @@ fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, fetched: Option<&Path>, vm
             request,
         },
     );
-    let mut run = finish_vm_run(cfg, v, vm_id, with_swarog, run, "C/C++ build")?;
+    let mut run = finish_vm_run(cfg, v, vm_id, with_swarog, run, koval_lang::known!("C/C++ build"))?;
     match crate::ctarget::check_outputs(target, &run.out_dir) {
         Ok(needs) => run.needs = needs,
         Err(e) => {
@@ -670,7 +668,7 @@ mod tests {
         d
     }
 
-    fn sel(files: &[&str]) -> Result<String, String> {
+    fn sel(files: &[&str]) -> Result<String, Said> {
         let d = tree(files);
         let r = crate::backend::select(&d, None, None).map(|(b, _)| b.id().to_string());
         std::fs::remove_dir_all(&d).ok();
@@ -882,10 +880,10 @@ rustflags = ["-C", "x"]
             "--build",
         ] {
             let e = validate_cmake_args(&sv(&[bad])).unwrap_err();
-            assert!(e.contains("invalid cmake arg"), "{:?}: {}", bad, e);
+            assert!(e.contains("invalid cmake arg"), "{:?}: {:?}", bad, e);
         }
         let e = validate_cmake_args(&sv(&["-DOK=1", "-DCMAKE_CXX_FLAGS=-O0"])).unwrap_err();
-        assert!(e.contains("-DCMAKE_CXX_FLAGS=-O0"), "{}", e);
+        assert!(e.contains("-DCMAKE_CXX_FLAGS=-O0"), "{:?}", e);
     }
 
     #[test]
@@ -898,7 +896,7 @@ rustflags = ["-C", "x"]
         assert!(validate_cmake_args(std::slice::from_ref(&long)).is_ok());
         assert!(validate_cmake_args(&[format!("{}x", long)]).unwrap_err().contains("longer"));
         let e = validate_cmake_args(&sv(&["-DA=1", "-DB=1", "-DA:BOOL=OFF"])).unwrap_err();
-        assert!(e.contains("-DA:BOOL=OFF") && e.contains("more than once"), "{}", e);
+        assert!(e.contains("-DA:BOOL=OFF") && e.contains("more than once"), "{:?}", e);
         // Names are case-sensitive in CMake, so these are two variables.
         assert!(validate_cmake_args(&sv(&["-DA=1", "-Da=1"])).is_ok());
     }
@@ -917,12 +915,12 @@ rustflags = ["-C", "x"]
         assert_eq!(merged, ["-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_OPENSSL=OFF", "-DLLAMA_BUILD_TESTS=OFF"]);
         // The request may not redefine a variable of the file.
         let e = effective_cmake_args(CBuildSystem::CMake, raw, &sv(&["-DBUILD_SHARED_LIBS:BOOL=ON"])).unwrap_err();
-        assert!(e.contains("BUILD_SHARED_LIBS"), "{}", e);
+        assert!(e.contains("BUILD_SHARED_LIBS"), "{:?}", e);
         // A bad file entry is attributed to the file, a bad request entry to the request.
         let e = effective_cmake_args(CBuildSystem::CMake, "[c]\ncmake_args = [\"-DCMAKE_C_FLAGS=x\"]\n", &[]).unwrap_err();
-        assert!(e.contains("koval.toml"), "{}", e);
+        assert!(e.contains("koval.toml"), "{:?}", e);
         let e = effective_cmake_args(CBuildSystem::CMake, "", &sv(&["-DX=a b"])).unwrap_err();
-        assert!(e.contains("request"), "{}", e);
+        assert!(e.contains("request"), "{:?}", e);
         // The limit of 64 counts both sources together.
         let a: Vec<String> = (0..40).map(|i| format!("-DA{}=1", i)).collect();
         let b: Vec<String> = (0..40).map(|i| format!("-DB{}=1", i)).collect();
@@ -934,7 +932,7 @@ rustflags = ["-C", "x"]
         let args = sv(&["-DA=1"]);
         for sys in [CBuildSystem::Autotools, CBuildSystem::Make] {
             let e = effective_cmake_args(sys, "", &args).unwrap_err();
-            assert!(e.contains("only supported for CMake"), "{}", e);
+            assert!(e.contains("only supported for CMake"), "{:?}", e);
             // Also when the arguments come from koval.toml.
             assert!(effective_cmake_args(sys, "[c]\ncmake_args = [\"-DA=1\"]\n", &[]).is_err());
             assert!(effective_cmake_args(sys, "", &[]).unwrap().is_empty());

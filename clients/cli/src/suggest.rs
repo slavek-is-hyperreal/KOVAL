@@ -7,15 +7,10 @@ use koval_client::lang::plain::{invisible, shell_word as quoted};
 use koval_client::tr;
 use serde_json::Value;
 
-/// How the server's English paragraph at the end of `error_msg` starts.
-pub const PREFIX: &str = "\nKoval suggests";
-
-/// `error_msg` without that paragraph, when this client shows its own.
-pub fn without_server_text<'a>(error: &'a str, suggestions: &Value) -> &'a str {
-    match (block(suggestions, "ID"), error.rfind(PREFIX)) {
-        (Some(_), Some(at)) => &error[..at],
-        _ => error,
-    }
+/// Whether [`block`] says the suggestions of this status, so that the server's
+/// English paragraph of them is left out.
+pub fn shown(s: &koval_client::JobStatusView) -> bool {
+    s.build_metadata.as_ref().is_some_and(|m| block(&m["suggestions"], "ID").is_some())
 }
 
 /// A job as the person named it (`ID` or `ID --all`), or nothing to be typed.
@@ -374,6 +369,13 @@ mod tests {
                "items": [{"field": "cmake_args", "value": "-DX_AVX2=OFF", "reason": "feature_switch", "file": "CMakeLists.txt", "line": 3}]})
     }
 
+    /// The error of a status with these suggestions, as `koval` says it.
+    fn said_with(error: &str, suggestions: &Value) -> String {
+        let status = json!({"status": "failed", "queued_at": "t", "started_at": null, "finished_at": null, "error_msg": error, "position": null, "build_metadata": {"suggestions": suggestions}});
+        let status: koval_client::JobStatusView = serde_json::from_value(status).unwrap();
+        status.reason(super::shown(&status)).unwrap().english()
+    }
+
     #[test]
     fn the_command_and_the_table_say_the_same_request() {
         let s = doc("https://example.invalid/p", json!({"cmake_args": ["-DX_AVX2=OFF"], "source_dir": "source"}));
@@ -434,7 +436,7 @@ mod tests {
         // A failed build whose fetched source has submodules: said, though nothing else is.
         let only = json!({"project": "https://example.invalid/p", "items": [], "downloads": [], "without_submodules": ["lib"]});
         assert!(shown(&only).starts_with("The source lib of [[fetch]] has git submodules"), "{}", shown(&only));
-        assert_eq!(without_server_text("KV-X: no\nKoval suggests to look", &only), "KV-X: no");
+        assert_eq!(said_with("KV-X: no\nKoval suggests to look", &only), "KV-X: no");
         // Only whole entries of known keys are ever written.
         let (sha, commit) = ("1".repeat(64), "a".repeat(40));
         let good = json!({"name": "a", "url": "https://example.com/a", "sha256": sha, "subdir": "x/y"});
@@ -474,8 +476,8 @@ mod tests {
         assert!(block(&doc("https://x.invalid/\u{1b}[2J", json!({})), "j1").is_none());
         assert!(block(&doc("--config=/tmp/x", json!({})), "j1").is_none());
         let error = "KV-B0002: no\nKoval suggests to build again";
-        assert_eq!(without_server_text(error, &s), "KV-B0002: no");
-        assert_eq!(without_server_text(error, &json!(null)), error);
+        assert_eq!(said_with(error, &s), "KV-B0002: no");
+        assert_eq!(said_with(error, &json!(null)), error);
     }
 
     #[test]

@@ -17,6 +17,14 @@ msgid "network request failed: {e}"
 msgstr "nie udało się połączyć z serwerem: {e}"
 
 #: clients/client/src/client.rs
+msgid "{meaning} The server has the rest in English only: {text}"
+msgstr "{meaning} Resztę serwer podaje tylko po angielsku: {text}"
+
+#: clients/client/src/client.rs
+msgid "(The server has this message in English only.) {text}"
+msgstr "(Ten komunikat serwer podaje tylko po angielsku.) {text}"
+
+#: clients/client/src/client.rs
 msgid "'{id}' is not a job id"
 msgstr "„{id}” nie jest numerem zlecenia"
 

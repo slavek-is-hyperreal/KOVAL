@@ -207,10 +207,12 @@ impl IntoArg for Text {
 /// A message that can be shown in every language of the part it comes from.
 #[derive(Clone)]
 pub struct Text {
-    /// None: text from outside (a server's answer), shown as it is.
+    /// None: text from outside (a server's answer), shown as it is, or in
+    /// the translation that came with it.
     from: Option<&'static Languages>,
     english: String,
     args: Vec<(&'static str, Arg)>,
+    given: Vec<(Lang, String)>,
 }
 
 impl PartialEq for Text {
@@ -230,15 +232,22 @@ impl std::fmt::Debug for Text {
 impl Text {
     /// Used by [`text!`], which also checks the names at compile time.
     pub fn new(from: &'static Languages, english: &str, args: Vec<(&'static str, Arg)>) -> Text {
-        Text { from: Some(from), english: english.to_string(), args }
+        Text { from: Some(from), english: english.to_string(), args, given: Vec::new() }
     }
 
     pub fn verbatim(text: impl Into<String>) -> Text {
-        Text { from: None, english: text.into(), args: Vec::new() }
+        Text::given(text, Vec::new())
+    }
+
+    /// A text from outside that came with its translations.
+    pub fn given(english: impl Into<String>, translations: Vec<(Lang, String)>) -> Text {
+        Text { from: None, english: english.into(), args: Vec::new(), given: translations }
     }
 
     pub fn show(&self, lang: Lang) -> String {
-        let Some(from) = self.from else { return self.english.clone() };
+        let Some(from) = self.from else {
+            return self.given.iter().find(|(l, _)| *l == lang).map_or(&self.english, |(_, t)| t).clone();
+        };
         let args: Vec<(&str, String)> = self
             .args
             .iter()
@@ -257,6 +266,7 @@ impl Text {
     pub fn remove(&mut self, secret: &str) {
         if self.from.is_none() {
             self.english = self.english.replace(secret, "***");
+            self.given.iter_mut().for_each(|(_, t)| *t = t.replace(secret, "***"));
         }
         for (_, a) in &mut self.args {
             match a {
@@ -416,6 +426,18 @@ mod tests {
         let (n, dir) = (3, "/x");
         assert_eq!(text!("{count} files in {dir}", count = n, dir).english(), "3 files in /x");
         assert_eq!(text!("outer: {why}", why = text!("inner {n}", n)).english(), "outer: inner 3");
+    }
+
+    #[test]
+    fn a_text_from_outside_keeps_the_translations_it_came_with() {
+        let polish = Lang::find("pl").unwrap();
+        let mut t = Text::given("no key abc", vec![(polish, "nie ma klucza abc".to_string())]);
+        assert_eq!((t.english().as_str(), t.show(polish).as_str()), ("no key abc", "nie ma klucza abc"));
+        assert_eq!(t.show(Lang::find("de").unwrap()), "no key abc");
+        assert_eq!(text!("outer: {why}", why = t.clone()).show(polish), "outer: nie ma klucza abc");
+        t.remove("abc");
+        assert_eq!(t.show(polish), "nie ma klucza ***");
+        assert_eq!(Text::verbatim("x").show(polish), "x");
     }
 
     #[test]

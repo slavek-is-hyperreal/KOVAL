@@ -1,7 +1,9 @@
 //! Words of the server that people read: job states and what SWARog decided.
 //! `--json` carries the server's own text.
 
-use koval_client::{tr, word};
+use koval_client::client::said;
+use koval_client::{lang, tr, word};
+use serde_json::Value;
 
 /// A job state (`done`, `failed`, ...) in the chosen language.
 pub fn state(s: &str) -> &str {
@@ -18,19 +20,23 @@ pub fn state(s: &str) -> &str {
 
 /// The server's reason for using SWARog or not, for a reader who does not
 /// know what an ISA scan is. A text this version does not know is shown as is.
-pub fn swarog(decision: &str) -> String {
+/// `metadata`: where the server's own Polish stands.
+pub fn swarog(decision: &str, metadata: &Value) -> String {
     const UNREAD: &str = "; some returned files were not read";
     if let Some(rest) = decision.strip_suffix(UNREAD) {
-        let said = swarog(rest);
+        let said = swarog(rest, metadata);
         return tr!("{said}; some returned files were not checked", said);
     }
+    // With a reason in it, which is the server's own sentence too: its
+    // translation of the whole then, where there is one.
+    let whole = || Some(said(metadata, decision).show(lang::current())).filter(|w| w != decision);
     const NOT_APPLIED: &str = "auto: instructions outside the target, SWARog not applied: ";
     if let Some(why) = decision.strip_prefix(NOT_APPLIED) {
-        return tr!("not used, although the program has instructions the target processor does not know: {why}", why);
+        return whole().unwrap_or_else(|| tr!("not used, although the program has instructions the target processor does not know: {why}", why));
     }
     const NOT_DONE: &str = "auto: the rebuild with SWARog did not happen: ";
     if let Some(why) = decision.strip_prefix(NOT_DONE) {
-        return tr!("not used, because the second build did not finish; this result is not kept, so build again: {why}", why);
+        return whole().unwrap_or_else(|| tr!("not used, because the second build did not finish; this result is not kept, so build again: {why}", why));
     }
     match decision {
         "enable = true: built with SWARog" => word!("used, because the settings ask for it: newer instructions were replaced"),
@@ -61,17 +67,17 @@ mod tests {
         for line in here.lines().map(str::trim) {
             let Some((text, _)) = line.strip_prefix('"').and_then(|l| l.split_once("\" => word!(")) else { continue };
             assert!(server.contains(text), "not in the server: {text}");
-            assert_ne!(swarog(text), text);
+            assert_ne!(swarog(text, &Value::Null), text);
             seen += 1;
         }
         assert_eq!(seen, 9);
         assert!(server.contains("auto: instructions outside the target, SWARog not applied: "));
         assert!(server.contains("auto: the rebuild with SWARog did not happen: "));
-        assert_ne!(swarog("auto: the rebuild with SWARog did not happen: x"), "auto: the rebuild with SWARog did not happen: x");
+        assert_ne!(swarog("auto: the rebuild with SWARog did not happen: x", &Value::Null), "auto: the rebuild with SWARog did not happen: x");
         assert!(server.contains("; some returned files were not read"));
         let clean = "scan clean: SWARog not needed";
-        let both = swarog(&format!("{clean}; some returned files were not read"));
-        assert!(both.starts_with(&swarog(clean)) && both.ends_with("some returned files were not checked"), "{both}");
-        assert_eq!(swarog("something new"), "something new");
+        let both = swarog(&format!("{clean}; some returned files were not read"), &Value::Null);
+        assert!(both.starts_with(&swarog(clean, &Value::Null)) && both.ends_with("some returned files were not checked"), "{both}");
+        assert_eq!(swarog("something new", &Value::Null), "something new");
     }
 }
