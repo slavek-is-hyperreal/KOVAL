@@ -136,6 +136,20 @@ fn a_block_can_be_asked_for() {
     assert!(control(&b, 2, "blocks").is_none() && !b.w.dir.join("2.block1.squashfs").exists());
 }
 
+/// For another language too, and never where nobody could give one.
+#[test]
+fn a_rust_project_can_ask_for_a_block() {
+    let mut b = builds();
+    b.with_block("meson", "one");
+    holds(&b.w.dir.join("rootfs"), "etc/koval/packages.txt", "python3\t3.13.5-1\n");
+    b.of_files(&[("Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n"), ("src/main.rs", "fn main() {}\n"), ("koval.toml", "[image]\nblocks = [\"meson\"]\n")]);
+    let plan = b.planned(json!({})).unwrap();
+    assert_eq!((plan["backend"].as_str(), blocks(&plan)), (Some("rust"), vec![pair("meson", "koval.toml [image] blocks")]));
+    b.config.mode = crate::sandbox::Mode::HostUnsafeDev;
+    let e = b.planned(json!({})).unwrap_err();
+    assert!(e.contains("blocks are only for builds in the Firecracker sandbox"), "{e}");
+}
+
 /// The block comes from the server also when the plugin C builds, and its
 /// program is asked for Meson.
 #[test]
