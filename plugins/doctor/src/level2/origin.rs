@@ -24,6 +24,8 @@ use std::collections::HashSet;
 const TABLE: u64 = 1 << 14;
 /// Pairs of a word and a base that are looked at in one file.
 const MAX_PAIRS: u64 = 2_000_000_000;
+/// Instructions behind the places where addresses are taken, in one file.
+const MAX_STEPS: u64 = 50_000_000;
 /// How far outside a function an address still counts as its own (`f - 8`).
 const NEAR: u64 = 64;
 
@@ -47,9 +49,12 @@ impl Seen {
         let from = f.map_or(NO_FN, |f| f as u32);
         if aligned {
             self.run(x, f, from, fs);
-        } else if !ends(x) && fs.binary_search_by_key(&x.next_ip(), |f| f.start).is_ok() {
-            // Instructions inside others, and then the function.
-            self.runs.push((x.next_ip(), *x, NO_FN));
+        } else {
+            // Instructions inside others, and then a function, or a part of it.
+            let i = fs.partition_point(|f| f.start <= x.ip());
+            if let Some(f) = fs.get(i).filter(|f| f.start <= x.next_ip() && !(ends(x) && f.start == x.next_ip())) {
+                self.runs.push((f.start, *x, NO_FN));
+            }
         }
         let to = x.near_branch_target();
         if x.flow_control() == FlowControl::Call && to == x.next_ip() {
@@ -190,6 +195,7 @@ enum Incomplete {
     Relocation,
     Unwind,
     Computed(u64),
+    Flag(u64),
     TooLarge,
 }
 
@@ -267,6 +273,7 @@ impl Solver<'_> {
             return Err(Incomplete::Computed(at));
         }
         let computed = self.computed(&words)?;
+        self.flags_are_private()?;
         let outside = self.outside(&unwound.entered);
         let mut todo: Vec<usize> = wanted.iter().copied().collect();
         while let Some(u) = todo.pop() {
@@ -287,9 +294,74 @@ impl Solver<'_> {
         let tested = used.iter().flat_map(|u| &g.edges[u]).filter(|e| e.facts != 0).map(|e| e.from);
         let tested: Vec<usize> = tested.collect();
         used.extend(tested);
-        if !used.is_empty() {
-            self.hidden(&used, &words, &computed, g)?;
-            g.solve();
+        if used.is_empty() {
+            return Ok(());
+        }
+        // Every test of a flag is worth what the code that sets it is worth.
+        let setters: BTreeSet<usize> = self.setters();
+        for &u in &setters {
+            if let (_, Some(no)) = self.ways(u, &words, &unwound.pads, &computed, &outside) {
+                if no.inside {
+                    return Err(Incomplete::Flag(no.at));
+                }
+            }
+        }
+        used.extend(&setters);
+        self.hidden(&used, &words, &computed, g)?;
+        if let Some(no) = setters.iter().filter_map(|u| g.refused.get(u)).find(|no| no.inside) {
+            return Err(Incomplete::Flag(no.at));
+        }
+        g.solve();
+        Ok(())
+    }
+
+    /// Units that store to a flag that is followed.
+    fn setters(&self) -> BTreeSet<usize> {
+        let stores = |e: &Events| e.stores.iter().any(|(a, n, _, _)| self.mem.overlapping(*a, *n as u64).next().is_some());
+        self.events.iter().filter(|(_, e)| stores(e)).map(|(u, _)| *u).collect()
+    }
+
+    /// The first proof follows a flag when nothing else can write it. Here the
+    /// bytes of the file are asked too: no word holds its address, wherever it
+    /// stands, and no hidden instruction has it as its operand.
+    fn flags_are_private(&self) -> Result<(), Incomplete> {
+        let f = &self.file;
+        let e = f.elf;
+        let mut flags: Vec<(u64, u64)> = self.cells.values().map(|(_, o)| (o.lo, o.hi)).collect();
+        flags.sort_unstable();
+        flags.dedup();
+        let (Some(first), Some(last)) = (flags.first().map(|x| x.0), flags.iter().map(|x| x.1).max()) else {
+            return Ok(());
+        };
+        let of = |a: u64| (a >= first && a < last).then(|| flags.iter().find(|(lo, hi)| (*lo..*hi).contains(&a))).flatten().copied();
+        for at in self.packed() {
+            let word = e.vaddr_to_off(at).and_then(|o| f.bytes.get(o..o + 8));
+            if word.is_some_and(|w| of(u64::from_le_bytes(w.try_into().expect("8 bytes"))).is_some()) {
+                return Err(Incomplete::Flag(at));
+            }
+        }
+        for (s, d) in self.contents() {
+            let code = s.flags & elf::SHF_EXECINSTR != 0;
+            for (i, w) in d.windows(4).enumerate() {
+                let (v, at) = (u32::from_le_bytes([w[0], w[1], w[2], w[3]]), s.addr + i as u64);
+                // Noted as an operand of an instruction that the analysis saw.
+                let noted = |(lo, hi): (u64, u64)| {
+                    let refs = range(&self.data, lo.saturating_sub(u64::from(u8::MAX)), hi);
+                    refs.iter().any(|r| r.ip < at && at < r.ip + 15)
+                };
+                if e.etype == 2 && of(u64::from(v)).is_some_and(|o| !(code && noted(o))) {
+                    return Err(Incomplete::Flag(at));
+                }
+                if code && i > 0 && d[i - 1] & 0xc7 == 0x05 {
+                    // An immediate of up to 4 bytes can stand behind it.
+                    for more in [0, 1, 2, 4] {
+                        let to = at.wrapping_add(4 + more).wrapping_add(v as i32 as i64 as u64);
+                        if of(to).is_some_and(|o| !noted(o)) {
+                            return Err(Incomplete::Flag(at));
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -365,6 +437,11 @@ impl Solver<'_> {
             }
             let a = self.seen.runs.partition_point(|r| r.0 < lo);
             for (_, from, g) in self.seen.runs[a..].iter().take_while(|r| r.0 == lo) {
+                if from.next_ip() > lo {
+                    // Its last bytes are the first ones of the function.
+                    refuse(No::Inner, from.next_ip(), from.ip());
+                    continue;
+                }
                 if self.stops(from) {
                     continue;
                 }
@@ -389,8 +466,17 @@ impl Solver<'_> {
                     None => refuse(No::UnknownCode, *pad, *pad),
                 }
             }
-            let a = words.partition_point(|w| w.to < lo);
-            for w in words[a..].iter().take_while(|w| w.to < hi) {
+            let a = words.partition_point(|w| w.to < lo.saturating_sub(NEAR));
+            for w in words[a..].iter().take_while(|w| w.to < hi.saturating_add(NEAR)) {
+                if !(lo..hi).contains(&w.to) {
+                    // Beside it: another function, or a jump table of one, or
+                    // what the loader calls as it stands.
+                    let other = f.func_at(w.to).is_some_and(|i| f.fs[i].start == w.to || self.own_table(w.at, f.unit_of[i], computed));
+                    if !other && !self.called_as_it_stands(w.at) {
+                        refuse(No::Hidden, w.to, w.at);
+                    }
+                    continue;
+                }
                 let fine = if self.in_got(w.at) { self.plain_slot(w.at, words, computed) } else { w.to != lo && self.own_table(w.at, u, computed) };
                 if !fine {
                     refuse(No::Data, w.to, w.at);
@@ -415,6 +501,12 @@ impl Solver<'_> {
         }
     }
 
+    /// A word of `.init_array` and its like.
+    fn called_as_it_stands(&self, at: u64) -> bool {
+        let lists = [elf::SHT_INIT_ARRAY, elf::SHT_FINI_ARRAY, elf::SHT_PREINIT_ARRAY];
+        self.file.elf.sections.iter().any(|s| lists.contains(&s.typ) && s.addr <= at && at - s.addr < s.size as u64)
+    }
+
     fn in_got(&self, at: u64) -> bool {
         self.file.elf.sections.iter().any(|s| s.addr <= at && at - s.addr < s.size as u64 && s.name.starts_with(".got"))
     }
@@ -429,7 +521,9 @@ impl Solver<'_> {
         let (lo, hi) = (s.addr, s.addr + s.size as u64);
         let named = &self.seen.named;
         let reach = u64::from(u8::MAX);
-        range(named, lo.saturating_sub(reach), hi + 1).iter().all(|r| match r.kind {
+        let uses = range(named, lo.saturating_sub(reach), hi + 1);
+        // A slot that nothing is seen to use is used by something unseen.
+        uses.iter().any(|r| r.kind == Use::Access && r.to == at) && uses.iter().all(|r| match r.kind {
             Use::Access => r.to == at && r.size == 8 || r.to >= at + 8 || r.to + u64::from(r.size) <= at,
             _ => r.to < lo,
         }) && !words.iter().any(|w| w.to >= lo && w.to <= hi)
@@ -557,7 +651,7 @@ impl Solver<'_> {
     }
 
     /// Landing pads with the function whose calls lead there, and personality
-    /// routines. Unlike the first proof, this one must know them all.
+    /// routines. All of them, or nothing is said about the file.
     fn unwinding(&self) -> Result<Unwound, Incomplete> {
         let (e, b) = (self.file.elf, self.file.bytes);
         let Some(s) = e.section(".eh_frame") else {
@@ -588,8 +682,10 @@ impl Solver<'_> {
                 Some(Pointer::Direct(a)) => e.vaddr_to_off(a).and_then(|o| b.get(o..)),
                 Some(Pointer::Indirect(_)) => None,
             };
+            // A base of its own that is a distance is not read.
+            let plain = |t: &&[u8]| t.first().is_some_and(|enc| *enc == 0xff || enc & 0x70 == 0);
             let mut of = BTreeMap::new();
-            table.and_then(|t| lsda(t, f.initial_address(), &mut of)).ok_or(Incomplete::Unwind)?;
+            table.filter(plain).and_then(|t| lsda(t, f.initial_address(), &mut of)).ok_or(Incomplete::Unwind)?;
             u.pads.extend(of.into_keys().map(|p| (p, f.initial_address())));
         }
         u.pads.sort_unstable();
@@ -603,6 +699,7 @@ impl Solver<'_> {
         let places: HashSet<u64> = words.iter().map(|w| w.at).collect();
         let mut c = Computed::default();
         let mut info = InstructionInfoFactory::new();
+        let mut steps = 0u64;
         for r in self.code.iter().filter(|r| r.kind == Use::Take) {
             let end = match r.from {
                 NO_FN => r.ip + 128,
@@ -616,6 +713,10 @@ impl Solver<'_> {
             for (i, x) in Decoder::with_ip(64, b, r.ip, DecoderOptions::NONE).iter().enumerate() {
                 if x.is_invalid() {
                     break;
+                }
+                steps += 1;
+                if steps > MAX_STEPS {
+                    return Err(Incomplete::TooLarge);
                 }
                 let d = x.op0_register().full_register();
                 if i == 0 {
@@ -766,6 +867,12 @@ impl Solver<'_> {
                 .map(|s| s.addr)
                 .filter(|a| bases.contains(a)),
         );
+        // Slots of the GOT that hold an address in one of the units.
+        let slots: HashMap<u64, u64> = words
+            .iter()
+            .filter(|w| f.func_at(w.to).is_some_and(|m| used.contains(&f.unit_of[m])) && self.in_got(w.at))
+            .map(|w| (w.at, w.to))
+            .collect();
         let mut pairs = 0u64;
         for (s, d) in self.contents() {
             let code = s.flags & elf::SHF_EXECINSTR != 0;
@@ -791,6 +898,14 @@ impl Solver<'_> {
                     let to = at.wrapping_add(4).wrapping_add(v);
                     if is(to) && !self.explained(to, at) {
                         refuse(to, No::Hidden, at);
+                    }
+                }
+                // A load from the GOT that is not one of those that were seen.
+                if code && i > 0 && d[i - 1] & 0xc7 == 0x05 {
+                    let to = at.wrapping_add(4).wrapping_add(v);
+                    let noted = || range(&self.seen.named, to, to.saturating_add(1)).iter().any(|r| r.ip < at && at < r.ip + 15);
+                    if let Some(w) = slots.get(&to).filter(|_| !noted()) {
+                        refuse(*w, No::Hidden, at);
                     }
                 }
                 // Words of tables are aligned; 0 is the base itself.
@@ -822,7 +937,16 @@ impl Solver<'_> {
                 let skew = (s.addr.wrapping_neg() & 3) as usize;
                 for (i, c) in d.get(skew..).unwrap_or(&[]).as_chunks::<4>().0.iter().enumerate() {
                     let (to, at) = (u64::from(u32::from_le_bytes(*c)), s.addr + (skew + i * 4) as u64);
-                    let Some(m) = f.func_at(to).filter(|m| used.contains(&f.unit_of[*m])) else { continue };
+                    let here = f.func_at(to);
+                    // Beside the start of one, and in no table of another.
+                    let k = starts.partition_point(|s| s.0 <= to);
+                    if let Some((s, _)) = starts.get(k).filter(|s| s.0 - to <= NEAR) {
+                        let other = here.is_some_and(|i| f.fs[i].start == to || self.own_table(at, f.unit_of[i], computed));
+                        if !other && !self.called_as_it_stands(at) {
+                            refuse(*s, No::Hidden, at);
+                        }
+                    }
+                    let Some(m) = here.filter(|m| used.contains(&f.unit_of[*m])) else { continue };
                     let noted = || words[words.partition_point(|w| (w.to, w.at) < (to, at))..].first().is_some_and(|w| (w.to, w.at) == (to, at));
                     if !self.own_table(at, f.unit_of[m], computed) && !noted() {
                         refuse(to, No::Inner, at);
@@ -1004,6 +1128,9 @@ impl Incomplete {
             Incomplete::Relocation => "the loader writes addresses into this file in a way that is not read".into(),
             Incomplete::Unwind => "the tables for exceptions of this file cannot be read".into(),
             Incomplete::Computed(at) => format!("the code at {at:#x} computes with the address of a function"),
+            Incomplete::Flag(at) => {
+                format!("what is at {at:#x} could write a flag that holds CPU features, in a way that is not followed")
+            }
             Incomplete::TooLarge => "this file is too large to look for every address in it".into(),
         };
         Reason { code: "not_complete", text }

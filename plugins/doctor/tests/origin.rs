@@ -256,6 +256,32 @@ fn a_flag_the_user_can_change() {
     }
 }
 
+/// The test reads a flag. What can write the flag without being seen makes
+/// every test of it worthless.
+#[test]
+fn a_flag_that_something_unseen_can_set() {
+    let with = |decl: &str, extra: &str| {
+        format!(
+            r#"{HAVE}{decl}
+            NI static void detect(void) {{ if (has_avx2()) have = 1; }}
+            NI static void init(struct ops *o) {{ detect(); o->f = base; if (have) {{ BRANCH; o->f = avx2; }} }}"#
+        ) + &main_with("").replace("init(o);", &format!("{extra} init(o);"))
+    };
+    proven_in("flag-own", &with("", ""), &[PIE, FIXED]);
+    let hidden = "__asm__(\".text\\n.type before,@function\\nbefore: ret\\n.size before,.-before\\nret\\n.byte 0x48,0xb8\\nset: .byte 0xc7,0x05\\n.long have-.-8\\n.long 1\\nret\\n.byte 0,0,0,0,0,0\\n.fill 80,1,0xcc\\n\"); void set(void);";
+    let setter = known("set", "push %rbx\\ncall has_avx2\\ntest %eax,%eax\\nje 1f\\nset_in: movl $1,have(%rip)\\n1: pop %rbx\\nret")
+        + &known("other", "push %rbx\\ncall set_in\\nret");
+    for (name, decl, extra, way) in [
+        ("flag-packed", "struct __attribute__((packed)) { char c[3]; int *volatile p; } keep = { {1}, &have };", "if (argc > 3) *keep.p = 1;", FIXED),
+        ("flag-thread", "static __thread int *volatile keep = &have;", "if (argc > 3) *keep = 1;", FIXED),
+        ("flag-half", "__asm__(\".data\\n.byte 1\\n.globl keep\\nkeep: .long have\\n.text\\n\"); extern unsigned keep;", "if (argc > 3) *(int *)(long)keep = 1;", FIXED),
+        ("flag-hidden", hidden, "void (*volatile go)(void) = set; if (argc > 3) go();", PIE),
+        ("flag-setter", &setter, "set(); if (argc > 3) other();", PIE),
+    ] {
+        refused_in(name, &with(decl, extra), &["not_complete", "named_untested"], false, &[way]);
+    }
+}
+
 #[test]
 fn without_the_operating_systems_state() {
     let src = INIT.replace("has_avx2()", "has_avx2_only()");
@@ -314,6 +340,8 @@ fn stored_in_data() {
         ("relr", "fn *volatile keep = avx2;", &[&["-fPIE", "-pie", "-Wl,-z,pack-relative-relocs"]]),
         // A place of its own in the packed table, not a bit beside another.
         ("relr-far", "struct { char gap[4096]; fn *volatile f; } keep = { {1}, avx2 };", &[&["-fPIE", "-pie", "-Wl,-z,pack-relative-relocs"]]),
+        // Something is added to it later.
+        ("beside", "__asm__(\".data\\n.balign 8\\n.globl keep\\nkeep: .quad avx2-8\\n.text\\n\");", &[PIE, FIXED]),
         // 32 bits are enough for an address in a fixed-address file.
         ("half", r#"__asm__(".data\n.byte 1\n.globl keep\nkeep: .long avx2\n.text\n");"#, &[FIXED]),
         ("constructor", "__attribute__((section(\".init_array\"), used)) static void *keep = (void *)avx2;", &[PIE, FIXED]),
@@ -452,10 +480,14 @@ fn an_address_as_a_number() {
 fn an_instruction_that_is_not_decoded() {
     // `movabs` swallows the `lea`: entered at the label through a pointer.
     let asm = "\\nret\\n.byte 0x48,0xb8\\nfetch: .byte 0x48,0x8d,0x05\\n.long avx2-.-4\\nret\\n.byte 0,0,0,0,0,0\\n.fill 80,1,0xcc\\n\"); void *fetch(void);\n";
-    for (name, before) in [
+    let slot = asm.replace("0x48,0x8d,0x05\\n.long avx2-.-4", "0x48,0x8b,0x05\\n.long avx2@GOTPCREL-4");
+    assert_ne!(asm, slot);
+    for (name, before, asm) in [
         // Behind the end of a function, and in one that nothing gives an end.
-        ("swallowed", "__asm__(\".text\\n.type before,@function\\nbefore: ret\\n.size before,.-before"),
-        ("swallowed-in", "__asm__(\".text\\n.type before,@function\\nbefore: ret"),
+        ("swallowed", "__asm__(\".text\\n.type before,@function\\nbefore: ret\\n.size before,.-before", asm),
+        ("swallowed-in", "__asm__(\".text\\n.type before,@function\\nbefore: ret", asm),
+        // The same with a load from the slot of the GOT.
+        ("swallowed-slot", "__asm__(\".text\\n.type before,@function\\nbefore: ret\\n.size before,.-before", &slot),
     ] {
         refused_in(
             name,
@@ -513,17 +545,20 @@ fn run_into_from_the_code_before() {
 }
 
 /// The bytes before the function, read from the middle of an instruction,
-/// run into it.
+/// run into it, or over its start.
 #[test]
 fn run_into_from_inside_an_instruction() {
-    // `ret $0x9090`: its last two bytes are `nop`s.
-    let src = format!(
-        "{HAVE}__asm__(\".text\\n.type before,@function\\nbefore: jmp 1f+1\\n.size before,.-before\\nret\\n1: .byte 0xc2,0x90,0x90\\n.type target,@function\\ntarget: vpaddd %ymm0,%ymm0,%ymm0\\nret\\n.size target,.-target\\n\"); void before(void); void target(void);\n"
-    ) + "NI static void init(struct ops *o) { o->f = base; have = has_avx2(); if (have) { BRANCH; o->g = (fn *)target; o->f = avx2; } }"
-        + &main_with("if (argc > 3) before(); if (have) o->g(a);");
-    for (label, f) in build("inside-before", &src, false, &[PIE], false) {
-        let t = f["functions"].as_array().unwrap().iter().find(|x| x["name"] == "target").unwrap();
-        assert_eq!(t["guard"], "unknown", "{label}: {t}");
+    // `ret $0x9090`: its last two bytes are `nop`s. `ret $0xb890`: a `nop`, and
+    // a `mov` that takes the first four bytes of the function with it.
+    for (name, last) in [("inside-before", "0x90"), ("inside-over", "0xb8")] {
+        let src = format!(
+            "{HAVE}__asm__(\".text\\n.type before,@function\\nbefore: jmp 1f+1\\n.size before,.-before\\nret\\n1: .byte 0xc2,0x90,{last}\\n.type target,@function\\ntarget: vpaddd %ymm0,%ymm0,%ymm0\\nvpaddd %ymm1,%ymm1,%ymm1\\nret\\n.size target,.-target\\n\"); void before(void); void target(void);\n"
+        ) + "NI static void init(struct ops *o) { o->f = base; have = has_avx2(); if (have) { BRANCH; o->g = (fn *)target; o->f = avx2; } }"
+            + &main_with("if (argc > 3) before(); if (have) o->g(a);");
+        for (label, f) in build(name, &src, false, &[PIE], false) {
+            let t = f["functions"].as_array().unwrap().iter().find(|x| x["name"] == "target").unwrap();
+            assert_eq!(t["guard"], "unknown", "{label}: {t}");
+        }
     }
 }
 
@@ -549,6 +584,10 @@ fn a_landing_pad_in_a_part_reached_after_the_test() {
         struct ops *o = (struct ops *)malloc(sizeof *o); o->f = base;
         have = has_avx2(); split(o); o->f(a); printf("%d\n", a[3]); return 0; }"#;
     refused_in("pad", src, &["named_untested"], true, &[PIE]);
+    // The same table with its base as a distance: not read, so nothing is said.
+    let far = src.replace(".byte 0xff,0xff,1\\n", ".byte 0x1b\\n.long split-.\\n.byte 0xff,1\\n");
+    assert_ne!(far, src);
+    refused_in("pad-base", &far, &["not_complete"], true, &[PIE]);
 }
 
 // ---- other ways in ----
