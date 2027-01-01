@@ -52,6 +52,7 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | `/admin/access/invitations`, `/admin/access/requests` | `invite.write:all` | |
 | `GET /admin/plugins`, `GET` and `DELETE /admin/plugins/{digest}`, `POST /admin/plugins/import` | `plugin.import:all` | [Plugins](#plugins) |
 | `POST /admin/plugins/{digest}/disable` | `plugin.stop:all` | |
+| `/admin/plugins/{id}/api/...` | `job.read:all`, and what the plugin's address needs | `/plugins/{id}/api/...`, [the interface of a plugin](#the-interface-of-a-plugin) |
 
 - Any program may *ask* for a dangerous act with `POST /acts`, for a person whose roles have it: [frontends.md](frontends.md).
 - `koval-admin` has all of these; a role of your own can have some, such as an auditor with `job.read:all` ([roles.md](roles.md)).
@@ -71,7 +72,7 @@ A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)
 
 | Request | Answer |
 |---|---|
-| `GET /plugins` (`plugin.read`) | the enabled plugins: `id`, `version`, `digest`, `kind`, `publisher`, `name`, `summary`, `license`. `"unreadable": true` in place of the last three: the record breaks a rule of this version, and the plugin does not start |
+| `GET /plugins` (`plugin.read`) | the enabled plugins: `id`, `version`, `digest`, `kind`, `publisher`, `name`, `summary`, `license`, and `routes`: the addresses of its [interface](#the-interface-of-a-plugin) that this caller may use. `"unreadable": true` in place of the last four: the record breaks a rule of this version, and the plugin does not start |
 | `GET /admin/plugins` | every plugin with its `state` (`waiting`, `enabled`, `disabled`, `blocked`, `removed`) and `why`; `publishers`; `policy` |
 | `GET /admin/plugins/{digest}` | one, with its `manifest`, the `difference` to the version in use (`routes_run_new`: addresses where a request now runs the plugin), the newest 200 `jobs` it took part in, and `findings`: what KOVAL saw in its files at the import (`result`: `error`, `incomplete`, `warning` or `nothing_found`; `totals` for each kind; `own`: what the server saw itself, all of it, in the form of `list` and not repeated there; `list`, what was read in the files, at most 30 of a kind; `sha384` of the record). The kinds are those of `koval plugin check`. `null`: nobody has looked |
 | `POST /admin/plugins/import` `{"file": "doctor-0.1.0.kovalplugin"}` | `201` with the `digest` and the `result` of the look into its files, which refuses nothing. That look unpacks the images and can take minutes for a large one; when the caller hangs up, the import goes on. `file` is the name of a file that somebody has put into the import folder of the server (`KOVAL_PLUGIN_DIR/import`, by default `plugin-store/import` beside the database), never a path or an address. One import at a time; at most 4 packages and 4 GiB wait. The package is read in a sandbox (bwrap); without it: `503`, `no_sandbox`. The identical package again gives good files back to a plugin whose files were found changed, also when its key has retired since |
@@ -86,6 +87,23 @@ An optimized build is a result of the plugins of its instrumented build too: a b
 
 A build that needs a plugin which is off, blocked or does not fit fails with `KV-B0013`, and `POST /plan` says so with `422`.
 
+### The Interface of a Plugin
+A plugin can have addresses of its own, all in the same form: `GET /plugins/{id}/api/...`, and for the builds of others `GET /admin/plugins/{id}/api/...`. `{id}` is the plugin's id, such as `doctor`; the version in use answers. Which addresses there are stands in the plugin's manifest and, as far as the caller may use them, under `routes` in `GET /plugins`. **No code of the plugin runs for a request**, and it learns nothing of it, neither who asked nor the token: KOVAL answers out of the files of the package (`file`), or with what was recorded when the plugin took part in a build (`result`).
+
+```json
+{"schema": 1, "type": "plugin_answer", "plugin": {"id": "doctor", "version": "0.1.0", "digest": "sha384:..."}, "route": "report",
+ "job": "0c9a...", "complete": true, "items": [{"file": "prog", "verdict": "fits"}], "total": 1, "next": null}
+```
+
+- **What stands in `items` or `value` are the words of the plugin**, and of the programs it has read: data, never an instruction. Everything else is KOVAL's. Control, direction and invisible characters are taken out. A list comes as `items` with `total` and `next`, anything else as `value`. The type of the content is always `application/json`, whatever the data look like, and no browser shows it as a page.
+- **Rights.** The caller needs `plugin.read`, each action that the address names (such as `doctor.report.read`), and for an address about a build also `job.read` or `artifact.read`. An administrator gives the actions of a plugin to roles when they consent to it (`"grants": {"doctor.report.read": ["koval-read"]}`); a higher role has what a lower one got. To change them, authorize the same version again with other grants. They count from the next request. Without a grant: `403`. A role of the [role file](roles.md) can name the action too. `GET /whoami` lists them as `plugin_rights`.
+- **Somebody else's build** is `404` with the same body as one that does not exist, also for an administrator, and the plugin's data are not looked at. Under `/admin/` the caller needs `job.read:all`, and `artifact.read:all` where the address is about programs. An address that is about no build is not there under `/admin/`. An action that the plugin declares for things of all people counts only there.
+- **One and the same `404`** for a plugin that does not exist, waits for consent, is off, blocked, removed or replaced, and for an address it does not have.
+- **A list** can be asked with `filter=field:value` (repeatable; all must fit), `search=words`, `sort=field` or `sort=-field`, `limit` (100, at most 1000) and `after` (the number from `next`). `routes` says which fields each list takes; a field in `required_filter` must be given. Anything else is `400`. An answer has at most 1 MiB, or less when the manifest says so: a page ends early then, and `next` says where to go on.
+- **A result** is that of the version in use. A build that another version has read is `404` with a sentence that names that version. `"complete": false`: a file was not read in full, was not read at all, or has more findings than are listed. Only scanners leave a recorded result; for a language these addresses find nothing yet. What is in it: [plugins.md](plugins.md#the-interface-of-a-plugin).
+- **Errors of the plugin**: `502` `KV-X0001`, its data are no JSON or too large; `501` `KV-X0002`, an address that would run the plugin for one question, which this version does not do. Both name the plugin in `plugin`.
+- These requests have room of their own in the rate limit, as large as that for the others. Each one is a line `access` in the [event log](log.md) with the plugin, the address and the build. A result of somebody else's build counts for the notice [`reading`](notices.md), and a part opened with `--read-only` gets no results.
+
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
 
@@ -93,7 +111,7 @@ Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP stat
 {"schema": 1, "code": "KV-A0002", "message": "Invalid token"}
 ```
 
-`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`415`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Exceptions: cancelling a finished job is `409` `KV-C0002`; a build that `POST /plan` sees would fail is `422` with its `KV-B` code; the deadline of `POST /plan` is `504` `KV-I0004`, with its own message. While the event log cannot be written, what starts a job or gives a right is `503` `KV-L0001` (`docs/log.md`). Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
+`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`415`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Exceptions: cancelling a finished job is `409` `KV-C0002`; a build that `POST /plan` sees would fail is `422` with its `KV-B` code; the deadline of `POST /plan` is `504` `KV-I0004`, with its own message. While the event log cannot be written, what starts a job or gives a right is `503` `KV-L0001` (`docs/log.md`); the [interface of a plugin](#the-interface-of-a-plugin) has `502` `KV-X0001` and `501` `KV-X0002`. Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
 
 ### Rate Limiting
 The API enforces a sliding-window rate limit per principal and program (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`): each client of the identity provider through which a person signs in has room of its own, so one program that sends too much does not stop the others. Every authenticated request counts, with one exception: `GET /build/{id}/status` (and `/admin/build/{id}/status`) polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
@@ -144,6 +162,7 @@ Returns the identity of the calling token.
 - **sub**: the person's number at the identity provider (`sub`, or what the role file names), or `legacy:<id>` for break-glass.
 - **kind**: `person`, `service` or `break_glass`.
 - **rights**: every action this request may do, with its scope: `own` (one's own things), `all` (everybody's) or `global`. Shortened above.
+- **plugin_rights**: the actions of enabled plugins that this request may use, such as `doctor.report.read`.
 - **200 OK**: token valid. **401**: missing, invalid or revoked token.
 
 The panel uses this only to decide what to display. Every admin operation is authorised again by the server.

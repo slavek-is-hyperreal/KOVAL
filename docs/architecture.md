@@ -101,6 +101,7 @@ repository that the server and the images still reach into (the list above). The
 | CLI for people and for agents (`--json`) | `clients/cli/` | core, schema, provenance, probe (`koval probe`) | |
 | Updater of the public advisories (`koval-server advisories-update`, its own user and systemd timer) | `core/server/src/advisories/update.rs`, `deploy/systemd/` | OSV | KOVAL Guard in the server (`core/server/src/guard.rs`), which only reads the copy ([guard.md](guard.md)) |
 | **The panel** (GUI) | `clients/panel/` | core, schema; drawn by OxiTerm | |
+| Interface of a plugin (`/plugins/<id>/api/...`: a file of the package, or what was recorded of a build; no plugin code runs) | `core/server/src/routes/plugin_api.rs` (rights, in this order: plugin, route, action, build, data), `core/server/src/plugins/api.rs` (data) | `formats/plugin/` | cli (`koval plugin call`) |
 | What a plugin package holds (`koval plugin check`): images unpacked in a sandbox, every file read, findings | `formats/plugin-check/` | provenance | cli |
 | Encryption of every outgoing connection (which key exchanges are accepted) | `formats/tls/` | aws-lc-rs | client, cli, panel, server ([crypto-inventory.md](crypto-inventory.md)) |
 | Signatures and transparency log | `formats/provenance/` | | server, core, cli |

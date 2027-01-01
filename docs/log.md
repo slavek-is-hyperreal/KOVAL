@@ -30,7 +30,9 @@ contents (programs, job logs), and for every refusal; lists and states that are 
 number per minute. Its `scope` follows the address: `all` under `/admin/`, also when an administrator looks at a job of their
 own there, else `own`. `allowed: true` with `own` says that the caller may do this with their own things; when the job was
 somebody else's or none, the answer was still "not found". A look for one build in everybody's log (`/admin/events?job=`) names that
-build. A line that an install pass made has the number of the pass in `grant`; `person` is who made it. The first request with a token is its `sign.in`. Not written yet: what a plugin does while it runs,
+build. For an address of a plugin ([api.md](api.md#the-interface-of-a-plugin))
+`action` is `plugin.action`, `what` the name that the plugin gives the address, and `plugin`, `version` and `digest` say which one.
+A line that an install pass made has the number of the pass in `grant`; `person` is who made it. The first request with a token is its `sign.in`. Not written yet: what a plugin does while it runs,
 settings, how long a fetch took and what it fetched.
 
 A program that asks for a dangerous act ([frontends.md](frontends.md)) leaves `act.asked`. A step the server refused (no factor, a wrong
