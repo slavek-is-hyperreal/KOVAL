@@ -29,6 +29,7 @@ mod phone_code;
 mod phones;
 pub mod webhook;
 pub mod worker;
+mod build_log;
 pub mod cache;
 pub mod cachedefs;
 pub mod ctarget;

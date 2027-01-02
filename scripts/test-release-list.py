@@ -37,9 +37,9 @@ with tempfile.TemporaryDirectory(prefix="koval-list-") as d:
         os.chmod(path, 0o755)
         return path
 
-    def run(*packages, publisher=None, program=0, release="0.1.0", out="out", grant=()):
+    def run(*packages, publisher=None, program=0, release="0.1.0", out="out", grant=(), **more):
         p = subprocess.run([sys.executable, "-I", HERE + "/release-list.py", "--release", release, "--publisher", publisher or good, "--koval",
-                            koval(program), "--output", os.path.join(d, out), *(x for g in grant for x in ("--grant", g)), *packages], capture_output=True, text=True, timeout=60)
+                            koval(program), "--output", os.path.join(d, out), *(x for g in grant for x in ("--grant", g)), *packages], capture_output=True, text=True, timeout=60, **more)
         made = os.path.join(d, out, "release.json")
         return p.returncode, p.stdout + p.stderr, json.load(open(made)) if os.path.exists(made) else None
 
@@ -50,6 +50,15 @@ with tempfile.TemporaryDirectory(prefix="koval-list-") as d:
     check("a good release: digests of the manifests, all key ids, languages first", rc == 0 and [p["id"] for p in made["plugins"]] == ["c", "swarog"]
           and made["plugins"][0]["digest"] == "sha384:" + hashlib.sha384(manifest).hexdigest() and made["plugins"][0]["grants"] == {}
           and made["publishers"] == [{"id": "koval", "file": "publisher.json", "keys": sorted(k["keyid"] for k in keys)}], out)
+    # `server admin release` refuses a list that others can write (core/server/src/emergency/release.rs).
+    for umask in (0o002, 0o077):
+        folder = os.path.join(d, "umask%o" % umask)
+        modes = lambda: [oct(os.stat(os.path.join(folder, n)).st_mode & 0o777) for n in ("release.json", "publisher.json")]
+        rc, out, _ = run(c, out=folder, umask=umask)
+        check("umask %03o: everybody may read the two files, only their owner may write" % umask, rc == 0 and modes() == ["0o644"] * 2, (out, rc == 0 and modes()))
+        os.chmod(os.path.join(folder, "release.json"), 0o666)
+        rc, out, _ = run(c, out=folder, umask=umask)
+        check("umask %03o: also when the files were there before" % umask, rc == 0 and modes() == ["0o644"] * 2, (out, rc == 0 and modes()))
     scanner, _ = package("scanner", api=[{"name": "scanner.report.read", "scope": "own"}, {"name": "scanner.all.read", "scope": "all"}])
     rc, out, made = run(c, scanner, grant=["scanner.report.read=koval-read"], out="grants")
     check("a right of a role stands at the plugin that has the action, and is said", rc == 0 and {p["id"]: p["grants"] for p in made["plugins"]}

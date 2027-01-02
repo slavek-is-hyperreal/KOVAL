@@ -3051,6 +3051,14 @@ msgid "{who} did not come to its end"
 msgstr "{who}: program nie dobiegł końca"
 
 #: core/server/src/worker.rs
+msgid ". The build's own words: \"{line}\""
+msgstr ". Słowa samego budowania: „{line}”"
+
+#: core/server/src/worker.rs
+msgid "The build stopped because it did not find \"{names}\" (so its log calls it). The build image does not have it, and no option of KOVAL adds it today."
+msgstr "Budowanie stanęło, bo nie znalazło „{names}” (tak nazywa to jego dziennik). Obraz budowania tego nie ma i dziś żadna opcja KOVAL-a tego nie doda."
+
+#: core/server/src/worker.rs
 msgid "the plugin"
 msgstr "wtyczka"
 
@@ -3060,10 +3068,10 @@ msgstr "wtyczka {path} {version}"
 
 #: core/server/src/worker.rs
 msgid ""
-"{code}{what}{how} failed in the sandbox (exit {status}):\n"
+"{code}{what}{how} failed in the sandbox (exit {status}){own}\n"
 "{log}"
 msgstr ""
-"{code}{what}{how}: niepowodzenie w piaskownicy (kod wyjścia {status}):\n"
+"{code}{what}{how}: niepowodzenie w piaskownicy (kod wyjścia {status}){own}\n"
 "{log}"
 
 #: core/server/src/worker.rs
@@ -3072,10 +3080,10 @@ msgstr " ze SWARogiem"
 
 #: core/server/src/worker.rs
 msgid ""
-"{code}{what} failed: {said}\n"
+"{code}{what} failed: {said}{own}\n"
 "{log}"
 msgstr ""
-"{code}{what}: niepowodzenie: {said}\n"
+"{code}{what}: niepowodzenie: {said}{own}\n"
 "{log}"
 
 #: core/server/src/worker.rs

@@ -45,11 +45,12 @@ const LIMITS: Limits = Limits { entries: 40_000, file_bytes: 1 << 20, total_byte
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     /// The member of a build request: `cmake_args`, `configure_args`,
-    /// `make_args` or `source_dir`.
+    /// `make_args`, `meson_args`, `source_dir` or `submodules`.
     pub field: String,
     pub value: String,
     /// `feature_switch`, `dispatch_switch`, `cpu_variable`, `wrong_cpu`
-    /// (takes the place of the request's own value), `configuration_name`, `build_file_below_root`, `library_not_returned`.
+    /// (takes the place of the request's own value), `configuration_name`, `build_file_below_root`, `library_not_returned`,
+    /// `assembly_switch`, `submodules_not_fetched`.
     pub reason: String,
     /// The file and line of the checkout the name was read from.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +127,14 @@ struct Note {
     /// Sources of `[[fetch]]` whose git submodules were not fetched.
     #[serde(default)]
     bare: Vec<String>,
+    /// The first build ran and ended with an error of its own: not the scan, a
+    /// limit or the server.
+    #[serde(default)]
+    failed: bool,
+    /// The build with SWARog says that it left something in assembly files, or
+    /// did not read one.
+    #[serde(default)]
+    left_in_assembly: bool,
 }
 
 /// A source that the project's build downloads, in the project's own words.
@@ -306,6 +315,17 @@ fn is_code(path: &str) -> bool {
     [".c", ".h", ".cc", ".cpp", ".hpp", ".cxx"].iter().any(|e| path.ends_with(e))
 }
 
+/// Sources of an assembler with a language of its own (NASM, YASM), which
+/// never pass through SWARog.
+fn is_nasm(path: &str) -> bool {
+    path.ends_with(".asm")
+}
+
+/// Sources of the GNU assembler, which SWARog's assembler reads.
+fn is_gas(path: &str) -> bool {
+    path.ends_with(".S") || path.ends_with(".s")
+}
+
 /// The files of a tree that are worth reading.
 struct Walk {
     /// `(not a build file, path, depth, full path, bytes)`
@@ -319,7 +339,7 @@ struct Walk {
 
 /// Breadth first, names sorted; `.git` and links are passed by. A reached limit
 /// ends all of it; what was found until then stays.
-fn walk(root: &Path, limits: &Limits, start: Instant) -> Walk {
+fn walk(root: &Path, limits: &Limits, start: Instant, source: fn(&str) -> bool) -> Walk {
     let mut opened = 0;
     let mut queue = VecDeque::from([(root.to_path_buf(), String::new(), 0)]);
     let (mut entries, mut cut) = (0usize, false);
@@ -356,7 +376,7 @@ fn walk(root: &Path, limits: &Limits, start: Instant) -> Walk {
                 }
             } else if m.is_file() {
                 let build = is_cmake(&path) || is_make(&path) || path == "configure" || path.ends_with("/configure") || (depth == 0 && !is_code(&path));
-                if build || is_code(&path) {
+                if build || source(&path) {
                     found.push((!build, path, depth, full, m.len()));
                 }
             }
@@ -372,7 +392,19 @@ fn walk(root: &Path, limits: &Limits, start: Instant) -> Walk {
 /// cannot use up the room before they are read.
 fn read_tree(root: &Path, limits: &Limits) -> (Vec<Source>, bool) {
     let start = Instant::now();
-    let Walk { mut found, mut cut, .. } = walk(root, limits, start);
+    read_found(walk(root, limits, start, is_code), limits, start)
+}
+
+/// The assembly sources of a tree alone.
+fn read_assembly(root: &Path, limits: &Limits) -> (Vec<Source>, bool) {
+    let start = Instant::now();
+    let mut w = walk(root, limits, start, |p| is_nasm(p) || is_gas(p));
+    w.found.retain(|f| is_nasm(&f.1) || is_gas(&f.1));
+    read_found(w, limits, start)
+}
+
+fn read_found(w: Walk, limits: &Limits, start: Instant) -> (Vec<Source>, bool) {
+    let Walk { mut found, mut cut, .. } = w;
     found.sort_by_key(|f| (f.0, f.2));
     let mut out = Vec::new();
     let mut total = 0u64;
@@ -458,6 +490,197 @@ fn cmake_switches(files: &[Source]) -> Vec<Switch> {
         }
     }
     out
+}
+
+/// The words of a call `option(...)` in Meson's language: strings without their
+/// quotes, names, and each of `( ) [ ] , :` alone. `true`: it is a string.
+fn meson_words(text: &str) -> Vec<(String, bool, u32)> {
+    let c: Vec<char> = text.chars().collect();
+    let (mut i, mut line) = (0, 1u32);
+    let mut out = Vec::new();
+    while i < c.len() {
+        let at = line;
+        match c[i] {
+            '#' => {
+                while i < c.len() && c[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '\'' => {
+                let long = c[i..].starts_with(&['\'', '\'', '\'']);
+                i += if long { 3 } else { 1 };
+                let mut word = String::new();
+                while i < c.len() {
+                    if if long { c[i..].starts_with(&['\'', '\'', '\'']) } else { c[i] == '\'' } {
+                        break;
+                    }
+                    if c[i] == '\\' && !long && i + 1 < c.len() {
+                        word.push(c[i]);
+                        i += 1;
+                    }
+                    line += u32::from(c[i] == '\n');
+                    word.push(c[i]);
+                    i += 1;
+                }
+                i += if long { 3 } else { 1 };
+                out.push((word, true, at));
+            }
+            x if x.is_ascii_alphanumeric() || x == '_' => {
+                let mut word = String::new();
+                while i < c.len() && (c[i].is_ascii_alphanumeric() || c[i] == '_') {
+                    word.push(c[i]);
+                    i += 1;
+                }
+                out.push((word, false, at));
+            }
+            x => {
+                line += u32::from(x == '\n');
+                if !x.is_whitespace() {
+                    out.push((x.to_string(), false, at));
+                }
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Switches a Meson project declares: options of the type `boolean` and
+/// `feature`, in `meson.options` or, for a Meson before 1.1, `meson_options.txt`
+/// (<https://mesonbuild.com/Build-options.html>). Those that already leave
+/// their code out by default, and those marked as deprecated, are not returned.
+/// A list or a table there (`deprecated : ['x']`) is about some values only.
+fn meson_switches(files: &[Source]) -> Vec<Switch> {
+    let Some(f) = ["meson.options", "meson_options.txt"].iter().find_map(|n| files.iter().find(|f| f.path == *n)) else { return Vec::new() };
+    let words = meson_words(&f.text);
+    let is = |i: usize, w: &str| words.get(i).is_some_and(|x| !x.1 && x.0 == w);
+    let mut out: Vec<Switch> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for start in (0..words.len()).filter(|i| is(*i, "option") && is(i + 1, "(")) {
+        let Some((name, true, line)) = words.get(start + 2) else { continue };
+        let (mut kind, mut default, mut deprecated) = ("", "", false);
+        let mut depth = 1;
+        let mut i = start + 3;
+        while depth > 0 && i < words.len() {
+            match words[i].0.as_str() {
+                "(" | "[" | "{" if !words[i].1 => depth += 1,
+                ")" | "]" | "}" if !words[i].1 => depth -= 1,
+                key if depth == 1 && !words[i].1 && is(i + 1, ":") => {
+                    let value = words.get(i + 2).map_or("", |w| w.0.as_str());
+                    match key {
+                        "type" => kind = value,
+                        "value" => default = value,
+                        "deprecated" => deprecated = !["false", "[", "{"].contains(&value),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        let (on, off) = match kind {
+            "boolean" => ("true", "false"),
+            "feature" => ("enabled", "disabled"),
+            _ => continue,
+        };
+        // Without a default a boolean is true and a feature `auto`.
+        let (left_out, value) = if says_no(name) { (default == on || (kind == "boolean" && default.is_empty()), on) } else { (default == off, off) };
+        if !deprecated && !left_out && name_ok(&name.replace('-', "_")) && out.len() < MAX_SWITCHES && seen.insert(name.clone()) {
+            out.push(Switch { name: name.clone(), value: value.into(), file: f.path.clone(), line: *line });
+        }
+    }
+    out
+}
+
+/// Whether a switch is about the project's assembly as a whole, and not about
+/// a test of it.
+fn about_assembly(name: &str) -> bool {
+    has_part(name, &["ASM", "ASSEMBLY", "ASSEMBLER", "NASM", "YASM"])
+        && feature_of(name).is_none()
+        && !has_part(name, &["TEST", "TESTS", "TESTING", "CHECK", "BENCH", "BENCHMARK", "DEBUG", "DOC", "DOCS", "INLINE"])
+}
+
+/// A name that an assembly source gives to a function.
+struct AsmName {
+    /// The name, cut where a parameter of a macro (`%1`) stands for some of it.
+    pieces: Vec<String>,
+    /// Said by a macro that may add a prefix of the project and the name of
+    /// the processor: `cglobal add` is `lib_add_avx2` in the program.
+    by_macro: bool,
+    gas: bool,
+}
+
+/// The names that assembly sources give to functions: `global x`, `.globl x`,
+/// and macros whose name ends with `global`, as `cglobal` of the widely copied
+/// `x86inc.asm`.
+fn assembly_names(files: &[Source]) -> Vec<AsmName> {
+    let mut out = Vec::new();
+    for f in files {
+        let gas = is_gas(&f.path);
+        for line in f.text.lines() {
+            let mut words = line.split(|c: char| c.is_whitespace() || c == ',' || c == ':').filter(|w| !w.is_empty());
+            let Some(command) = words.next().map(str::to_ascii_lowercase) else { continue };
+            let by_macro = !gas && command.ends_with("global") && command != "global";
+            if !by_macro && !(if gas { [".globl", ".global"].contains(&command.as_str()) } else { command == "global" }) {
+                continue;
+            }
+            let Some(name) = words.next().filter(|n| n.len() <= 200) else { continue };
+            // `%1` and `%{1}`.
+            let mut pieces = vec![String::new()];
+            let mut rest = name;
+            while let Some((before, after)) = rest.split_once('%') {
+                pieces.last_mut().expect("one at least").push_str(before);
+                pieces.push(String::new());
+                rest = after.trim_start_matches(|c: char| c == '{' || c == '}' || c.is_ascii_digit());
+            }
+            pieces.last_mut().expect("one at least").push_str(rest);
+            let said: usize = pieces.iter().map(String::len).sum();
+            // Too little of it is written down to tell it from another one.
+            let least = if pieces.len() > 1 { 8 } else { 4 };
+            let plain = pieces.iter().all(|p| p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+            if plain && said >= least && out.len() < 100_000 {
+                out.push(AsmName { pieces, by_macro, gas });
+            }
+        }
+    }
+    out
+}
+
+impl AsmName {
+    fn fits(&self, name: &str) -> bool {
+        let Some((first, more)) = self.pieces.split_first() else { return false };
+        let Some(mut rest) = name.strip_prefix(first.as_str()) else { return false };
+        let Some((last, between)) = more.split_last() else { return rest.is_empty() };
+        for p in between {
+            let Some((_, after)) = rest.split_once(p.as_str()) else { return false };
+            rest = after;
+        }
+        rest.ends_with(last.as_str())
+    }
+
+    /// Whether the function of a program has this name.
+    fn is(&self, function: &str) -> bool {
+        if self.fits(function) {
+            return true;
+        }
+        if !self.by_macro {
+            return false;
+        }
+        // Without the last part, the processor's, and without some of the first ones.
+        let Some((without, _)) = function.rsplit_once('_') else { return false };
+        [function, without].iter().any(|f| self.fits(f) || f.match_indices('_').any(|(i, _)| self.fits(&f[i + 1..])))
+    }
+}
+
+/// Whether code that the scan refused comes from assembly that SWARog cannot
+/// change: any of NASM, and of the GNU assembler when the build with SWARog
+/// said that it left something there.
+fn refused_in_assembly(root: &Path, note: &Note, limits: &Limits) -> bool {
+    if note.refused.is_empty() {
+        return false;
+    }
+    let names = assembly_names(&read_assembly(root, limits).0);
+    names.iter().filter(|n| !n.gas || note.left_in_assembly).any(|n| note.refused.iter().any(|r| n.is(&r.function)))
 }
 
 /// Feature switches of `./configure`, read from its text (it is not run here).
@@ -942,11 +1165,13 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
         }
     }
     let cmake = files.iter().any(|s| s.depth == 0 && s.path == "CMakeLists.txt");
-    let configure = !cmake && files.iter().any(|s| s.depth == 0 && s.path == "configure");
+    // In the order in which a build looks for them (`detect` of the C plugin).
+    let meson = !cmake && files.iter().any(|s| s.depth == 0 && s.path == "meson.build");
+    let configure = !cmake && !meson && files.iter().any(|s| s.depth == 0 && s.path == "configure");
 
     // The processor: a name the build machine would choose must not go silently.
     let mut cpu_named = false;
-    if let Some(v) = cpu_variable(&files, cmake) {
+    if let Some(v) = cpu_variable(&files, cmake).filter(|_| !meson) {
         let cmake_prefix = format!("-D{}=", v.name);
         let make_prefix = format!("{}=", v.name);
         let chosen = f.job.cmake_args.iter().flatten().chain(&c.cmake_args).find_map(|a| a.strip_prefix(&cmake_prefix).map(str::to_string))
@@ -972,15 +1197,21 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
 
     // What the scan refused.
     if error.is_some() && !f.note.needs.is_empty() && !cpu_named {
-        if cmake {
-            let switches = cmake_switches(&files);
+        if cmake || meson {
+            let (field, switches) = if cmake { ("cmake_args", cmake_switches(&files)) } else { ("meson_args", meson_switches(&files)) };
             incomplete |= switches.len() >= MAX_SWITCHES;
             let of_features: Vec<_> = switches.iter().filter(|o| feature_of(&o.name).is_some_and(|x| !have.contains(&x))).collect();
             if !of_features.is_empty() {
                 let choosing = switches.iter().filter(|o| feature_of(&o.name).is_none() && chooses_at_run_time(&o.name)).map(|o| ("dispatch_switch", o));
                 for (reason, o) in choosing.chain(of_features.into_iter().map(|o| ("feature_switch", o))) {
-                    items.push(item("cmake_args", format!("-D{}={}", o.name, o.value), reason, Some((&o.file, o.line))));
+                    items.push(item(field, format!("-D{}={}", o.name, o.value), reason, Some((&o.file, o.line))));
                 }
+            }
+            // No switch is about what the scan missed: one for all the assembly.
+            let answered = switches.iter().any(|o| feature_of(&o.name).is_some_and(|x| f.note.needs.contains(&x)));
+            let of_assembly: Vec<_> = switches.iter().filter(|o| meson && about_assembly(&o.name)).collect();
+            if !answered && !of_assembly.is_empty() && refused_in_assembly(&root, &f.note, f.limits) {
+                items.extend(of_assembly.into_iter().map(|o| item(field, format!("-D{}={}", o.name, o.value), "assembly_switch", Some((&o.file, o.line)))));
             }
         } else {
             let mut answered = BTreeSet::new();
@@ -1051,6 +1282,8 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
             i.file = i.file.take().map(|p| format!("{}/{p}", d.path));
         }
     }
+    // The project's own submodules, named from the root in any case.
+    items.extend(submodules_item(f, &config));
     incomplete |= items.len() > MAX_ITEMS;
     // What the job's own table names already is not suggested again.
     let mut named = crate::fetched::parse(config.text("fetch")).unwrap_or_default();
@@ -1090,6 +1323,46 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
         refused: f.note.refused.clone(),
         incomplete,
     })
+}
+
+/// The option that fetches the project's submodules, when its build failed and
+/// one of their directories was empty.
+fn submodules_item(f: &Facts, config: &crate::recipe::Files) -> Option<Item> {
+    if !f.note.failed || f.failed.is_none() || submodules_asked(f.job, config) {
+        return None;
+    }
+    let (_, line) = crate::submodules::not_fetched(f.root).into_iter().next()?;
+    Some(item("submodules", "true".into(), "submodules_not_fetched", Some((".gitmodules", line))))
+}
+
+/// For a project of another language than C: submodules are fetched for every
+/// one; the other options here are those of C and C++.
+fn only_submodules(f: &Facts) -> Option<Suggestions> {
+    let config = crate::recipe::Files::new(read_toml(f.root), f.job.options.recipe.as_deref()).ok()?;
+    let (items, request) = request_with(f.job, &Default::default(), vec![submodules_item(f, &config)?])?;
+    let mut tables = crate::recipe::tables_for(&config, &[], &request.options);
+    if let Some(t) = tables.as_object_mut() {
+        t.remove("c");
+    }
+    Some(Suggestions {
+        proven: false,
+        project: f.job.project.clone(),
+        git_ref: f.job.git_ref.clone(),
+        items,
+        recipe: crate::recipe::used(&f.job.options),
+        tables,
+        downloads: Vec::new(),
+        without_submodules: Vec::new(),
+        request,
+        refused: Vec::new(),
+        incomplete: false,
+    })
+}
+
+/// Whether the job said something about submodules, or the file that decides it
+/// asks for them.
+fn submodules_asked(job: &Job, config: &crate::recipe::Files) -> bool {
+    job.options.submodules.is_some() || crate::submodules::parse_source_cfg(config.text("source"), crate::submodules::max_depth()).is_ok_and(|c| c.submodules)
 }
 
 fn read_toml(root: &Path) -> String {
@@ -1143,6 +1416,14 @@ fn request_with(job: &Job, c: &crate::options::CTable, items: Vec<Item>) -> Opti
                 } =>
             {
                 next.options.configure_args.push(i.value.clone());
+                true
+            }
+            "meson_args" if !taken(&next.options.meson_args, &c.meson_args) => {
+                next.options.meson_args.push(i.value.clone());
+                true
+            }
+            "submodules" if next.options.submodules.is_none() => {
+                next.options.submodules = Some(true);
                 true
             }
             "source_dir" if next.options.source_dir.is_none() => {
@@ -1199,6 +1480,20 @@ fn write_note(meta_dir: &Path, note: &Note) {
             std::fs::write(meta_dir.join(NOTE), text).ok();
         }
     }
+}
+
+/// Keeps that the first build of a job ended with an error of its own.
+pub fn note_failed(meta_dir: &Path) {
+    let mut note = read_note(meta_dir);
+    note.failed = true;
+    write_note(meta_dir, &note);
+}
+
+/// Keeps that the build with SWARog left something in assembly files.
+pub fn note_left_in_assembly(meta_dir: &Path) {
+    let mut note = read_note(meta_dir);
+    note.left_in_assembly = true;
+    write_note(meta_dir, &note);
 }
 
 /// Keeps what the first scan found and nothing accepted.
@@ -1329,12 +1624,13 @@ pub fn after_failure(job: &Job, checkout: &Path, meta_dir: &Path, artifacts_dir:
     if error.starts_with("KV-G") {
         return None;
     }
-    if !checkout.is_dir() || !crate::backend::takes_build_options(checkout) {
+    if !checkout.is_dir() {
         return None;
     }
     let log = std::fs::read(crate::worker::job_log_path(artifacts_dir, &job.id)).unwrap_or_default();
     let log = String::from_utf8_lossy(&log);
-    work_out(&Facts { job, root: checkout, note: read_note(meta_dir), failed: Some((error, &log)), builder: builder_features(), limits: &LIMITS })
+    let facts = Facts { job, root: checkout, note: read_note(meta_dir), failed: Some((error, &log)), builder: builder_features(), limits: &LIMITS };
+    if crate::backend::takes_build_options(checkout) { work_out(&facts) } else { only_submodules(&facts) }
 }
 
 /// For a finished job: warnings and suggestions added to its build metadata.

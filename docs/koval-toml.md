@@ -542,7 +542,10 @@ says so. Tried with Meson 1.7.0: a small project for 64-bit and 32-bit x86, and 
 - **Assembly for nasm** (`.asm`) is not changed by SWARog, and no CPUID test is
   seen around it when it is called through a table of functions. A project that
   brings AVX2 or AVX-512 code this way fails with `KV-B0002` for a CPU without
-  them: use its own switch, such as `-Denable_asm=false` of dav1d.
+  them: use its own switch, such as `-Denable_asm=false` of dav1d. KOVAL suggests
+  a switch for the assembly when it finds the refused functions in the `.asm` files
+  and the project's options file has one. It also suggests `boolean` and `feature`
+  options that are named after a CPU feature the target lacks, as it does for CMake.
 
 ### Tools that the build image does not have: `[image] blocks`
 
@@ -574,6 +577,11 @@ built for that. A request names blocks with `blocks` (`koval build --block meson
   statement (`image:block:meson`); `koval plan` names the block, its digest and who
   asked for it.
 - Every language may ask for blocks, in the Firecracker sandbox only.
+- A library is another matter: the build image has few development packages, and no
+  option adds one today. When a build stops because CMake, pkg-config, Meson or
+  `configure` did not find a package, the job's message says so and names it. What
+  is left is a switch of the project that does without it, or the library's source
+  in the project, as a submodule or through [`[[fetch]]`](#sources-the-build-would-download-fetch).
 
 ### A project in a directory: `[c] source_dir`
 
@@ -867,6 +875,9 @@ submodule_depth = 2      # default 1: only the project's own submodules
 - The project, its submodules and its crates share one limit of size and time
   (`KV-B0011`, `source_limit`; the server's settings are in
   [development.md](development.md)).
+- When a build fails and directories of the project's own submodules were
+  empty, KOVAL suggests `--submodules=true`. Not when the option or the table was
+  given already, and not when a submodule would be refused.
 - Each submodule's path, URL and commit is recorded in
   `build_metadata.source.submodules` and in the cache key.
 

@@ -91,6 +91,8 @@ def main():
         public = f.read()
     for name, data in (("publisher.json", public), ("release.json", text.encode())):
         with open(os.path.join(a.output, name), "wb") as f:
+            # Whatever the umask is: `server admin release` refuses a list that others can write.
+            os.fchmod(f.fileno(), 0o644)
             f.write(data)
     print("\npublisher %s:" % who)
     for k, alg, status in keys:

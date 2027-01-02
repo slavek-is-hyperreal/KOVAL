@@ -82,13 +82,13 @@ fn command_with(s: &Value, recipe: Option<&str>, opt_ins: &[String]) -> Option<S
 /// Stands for the recipe a job had: the server does not know its path.
 const EARLIER: &str = "RECIPE";
 
-/// The `[c]` table that asks for the same: with what the file has now, when
-/// the server says it.
+/// The tables that ask for the same: with what the file has now, when the
+/// server says it.
 fn toml(s: &Value) -> Vec<String> {
     let r = if s["tables"]["c"].is_object() { &s["tables"]["c"] } else { &s["request"] };
     // A JSON string without control characters is a TOML basic string.
     let text = |v: &str| Value::from(v.chars().filter(|c| !c.is_control()).collect::<String>()).to_string();
-    let mut lines = vec!["[c]".to_string()];
+    let mut lines = Vec::new();
     if let Some(dir) = r["source_dir"].as_str() {
         lines.push(format!("source_dir = {}", text(dir)));
     }
@@ -96,6 +96,15 @@ fn toml(s: &Value) -> Vec<String> {
         let list: Vec<String> = strings(&r[member]).iter().map(|v| text(v)).collect();
         if !list.is_empty() {
             lines.push(format!("{member} = [{}]", list.join(", ")));
+        }
+    }
+    if !lines.is_empty() {
+        lines.insert(0, "[c]".to_string());
+    }
+    if let Some(on) = s["request"]["submodules"].as_bool() {
+        lines.extend(["[source]".to_string(), format!("submodules = {on}")]);
+        if let Some(depth) = s["tables"]["source"]["submodule_depth"].as_u64() {
+            lines.push(format!("submodule_depth = {depth}"));
         }
     }
     lines
@@ -303,6 +312,12 @@ pub fn notes(v: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
+/// An item as a person types it: the value of `submodules` says nothing alone.
+fn value_of(item: &Value) -> String {
+    let value = item["value"].as_str().unwrap_or("?");
+    if item["field"] == "submodules" { format!("--submodules={value}") } else { value.to_string() }
+}
+
 /// `(indent, line)`, or nothing for a document this client cannot make a
 /// command from.
 /// `job`: as it is typed after `koval job status`.
@@ -319,7 +334,7 @@ pub fn block(s: &Value, job: &str) -> Option<Vec<(usize, String)>> {
         // One recipe holds both; a command with options could not say [[fetch]].
         let mut out = fetch;
         out.push((4, tr!("The recipe also holds these options (not proven until such a build passes):")));
-        out.extend(items.iter().take(32).map(|i| (6, koval_client::text::one_line(i["value"].as_str().unwrap_or("?")))));
+        out.extend(items.iter().take(32).map(|i| (6, koval_client::text::one_line(&value_of(i)))));
         return Some(out);
     }
     let command = command(s, None)?;
@@ -334,13 +349,15 @@ pub fn block(s: &Value, job: &str) -> Option<Vec<(usize, String)>> {
             "configuration_name" => tr!("./configure wants a configuration named"),
             "build_file_below_root" => tr!("the project is in this directory, not at the root"),
             "library_not_returned" => tr!("puts the library into the program, which did not come with it"),
+            "assembly_switch" => tr!("leaves out the project's own assembly, which SWARog cannot change"),
+            "submodules_not_fetched" => tr!("fetches the project's git submodules: their directories were empty"),
             other => other.to_string(),
         };
         let at = match (i["file"].as_str(), i["line"].as_u64()) {
             (Some(f), Some(l)) => format!(" ({f}:{l})"),
             _ => String::new(),
         };
-        out.push((4, format!("{} - {reason}{at}", i["value"].as_str().unwrap_or("?"))));
+        out.push((4, format!("{} - {reason}{at}", value_of(i))));
     }
     out.push((4, match s["recipe"].is_object() {
         true => tr!("The command (RECIPE is the recipe you built with; add --profile FILE if you gave one):"),
@@ -383,6 +400,25 @@ mod tests {
         assert_eq!(command(&s, None).unwrap(), "koval build https://example.invalid/p --ref=v1 --source-dir=source --cmake-arg=-DX_AVX2=OFF");
         assert_eq!(toml(&s), ["[c]", "source_dir = \"source\"", "cmake_args = [\"-DX_AVX2=OFF\"]"]);
         assert!(block(&s, "j1").unwrap().iter().any(|(_, l)| l.contains("CMakeLists.txt:3")));
+    }
+
+    #[test]
+    fn submodules_are_said_as_an_option_and_as_the_table_source() {
+        let mut s = doc("https://example.invalid/p", json!({"submodules": true}));
+        s["items"] = json!([{"field": "submodules", "value": "true", "reason": "submodules_not_fetched", "file": ".gitmodules", "line": 2}]);
+        s["tables"] = json!({"c": {}, "source": {"submodules": true}});
+        let all = block(&s, "j1").unwrap();
+        let has = |line: &str| all.iter().any(|(_, l)| l.starts_with(line));
+        assert!(has("--submodules=true - fetches the project's git submodules") && has("koval build https://example.invalid/p --ref=v1 --submodules=true"), "{all:?}");
+        assert_eq!(toml(&s), ["[source]", "submodules = true"]);
+        assert!(recipe(&s, None, "r.toml").unwrap().0.contains("[source]\nsubmodules = true"));
+        let asm = json!({"field": "meson_args", "value": "-Denable_asm=false", "reason": "assembly_switch"});
+        assert!(value_of(&asm) == "-Denable_asm=false");
+        s["items"] = json!([asm]);
+        s["request"] = json!({"meson_args": ["-Denable_asm=false"]});
+        s["tables"] = json!({"c": {"meson_args": ["-Denable_asm=false"]}});
+        let all = block(&s, "j1").unwrap();
+        assert!(all.iter().any(|(_, l)| l.contains("which SWARog cannot change")) && toml(&s) == ["[c]", "meson_args = [\"-Denable_asm=false\"]"], "{all:?}");
     }
 
     #[test]
