@@ -261,6 +261,15 @@ fn a_program_without_its_library_is_warned_about_and_built_in() {
     assert!(missing_libraries(&whole).is_empty());
 }
 
+/// Every program of a system with the C library has its parts too: libmvec
+/// (vector mathematics, which gcc links in by itself) and libanl.
+#[test]
+fn the_parts_of_the_c_library_are_not_missing() {
+    let needs = |l: &[&str]| [("prog".to_string(), None, l.iter().map(|x| x.to_string()).collect())];
+    assert_eq!(missing_libraries(&needs(&["libc.so.6", "libm.so.6", "libmvec.so.1", "libanl.so.1", "ld-linux-x86-64.so.2"])), []);
+    assert_eq!(missing_libraries(&needs(&["libmvector.so.1"])), [("prog".to_string(), "libmvector.so.1".to_string())]);
+}
+
 #[test]
 fn a_hostile_project_gets_no_more_than_names_that_pass_a_request() {
     let long = "A".repeat(5000);

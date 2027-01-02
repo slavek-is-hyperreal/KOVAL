@@ -1264,7 +1264,7 @@ pub fn for_job(metadata: Option<String>, job: &Job) -> Option<String> {
 /// The C toolchain's own run-time libraries, which every Linux system with a
 /// compiler's programs has.
 fn of_the_toolchain(library: &str) -> bool {
-    const SYSTEM: &[&str] = &["libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so", "libutil.so", "libresolv.so", "libcrypt.so", "libgcc_s.so", "libstdc++.so", "libgomp.so", "libatomic.so", "ld-linux"];
+    const SYSTEM: &[&str] = &["libc.so", "libm.so", "libmvec.so", "libanl.so", "libpthread.so", "libdl.so", "librt.so", "libutil.so", "libresolv.so", "libcrypt.so", "libgcc_s.so", "libstdc++.so", "libgomp.so", "libatomic.so", "ld-linux"];
     SYSTEM.iter().any(|s| library.starts_with(s))
 }
 

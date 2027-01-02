@@ -178,7 +178,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | One-command installer (`/install/{project}`, `/forge/install`, `koval install-code`) | Partial: works for projects the server can build; prebuilt probes are unsigned; one-time codes work on this branch. Three measuring levels, up to 5 minutes |
 | HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, private target addresses refused), build cache | Works. Every user has an own cache; admins see others only under `/admin` and `--all` |
 | Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies |
-| C/C++ backend (CMake, autotools, make, `[c] source_dir`; Meson with a block, not yet proven with the real Meson) | Partial: x86_64 and i686; [limits below](#what-builds-today) |
+| C/C++ backend (CMake, autotools, make, `[c] source_dir`; Meson with a block) | Partial: x86_64 and i686; [limits below](#what-builds-today) |
 | Sources fetched before build (`[[fetch]]`), recipes (`--recipe`), suggested options | Works in this branch (CLI prints suggestions and `--write-recipe --pin`; the panel shows them in the report of a build) |
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works |
 | Default hardware rules for projects without `koval.toml` | Works |
@@ -204,7 +204,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | `swarog doctor` | Partial: binaries and their libraries; no core files, source or IR ([swarog-doctor.md](swarog-doctor.md)) |
 | GitHub Action [`action/doctor`](../action/doctor/README.md) | Partial: in the repository, not released |
 | Keycloak deployment files (compose, realm, key rotation, systemd) | Provided |
-| Build images from blocks (Meson and other tools) | Planned ([roadmap](roadmap.md#build-images-from-blocks)) |
+| Build images from blocks (Meson and other tools) | Partial: the block `meson` works; others planned ([roadmap](roadmap.md#build-images-from-blocks)) |
 | Out-of-process plugins, [OxiScript](https://github.com/slavek-is-hyperreal/oxiterm) plugin | Partial: C, C++ and Rust can be built by authorized [plugins](plugins.md#a-plugin-in-a-build) (tried in microVMs without the jailer); other languages, scanners and OxiScript planned (contract agreed, see [plugins.md](plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17)) |
 | Source allow-list, reproducible guest images, BOLT, incremental builds, Zig/Go/kernel plugins | Planned ([roadmap](roadmap.md)) |
 
@@ -216,20 +216,29 @@ Limits a new user meets first:
 
 - **What is returned.** Cargo binaries; or what a C/C++ project installs: programs, shared and static libraries, headers and pkg-config files (a Makefile without `install`: top-level executables only). Layout in [api.md](api.md). Static libraries with instructions the target lacks are left out of the result, with a warning (no guard can be proven in them).
 - **No network while building.** Rust dependencies come from crates.io only and need a `Cargo.lock`. Sources that a C/C++ build would download are named, with a digest or full commit, in `[[fetch]]` of `koval.toml` or a recipe, and fetched before the build ([koval-toml.md](koval-toml.md)); git submodules are fetched only when `koval.toml` or the request asks for them.
-- **C/C++ build systems:** CMake, autotools (`configure --prefix=/usr`), plain Makefiles, and Meson on a server with the [block](koval-toml.md#tools-that-the-build-image-does-not-have-image-blocks) `meson` (not yet proven with the real Meson); their options come from `koval.toml`, a recipe or the request (`cmake_args`, `configure_args`, `make_args`, `meson_args`, `source_dir`). x86_64 and i686 (Debian 12 and newer; see [koval-toml.md](koval-toml.md#32-bit-x86-i686-unknown-linux-gnu)).
+- **C/C++ build systems:** CMake, autotools (`configure --prefix=/usr`), plain Makefiles, and Meson on a server with the [block](koval-toml.md#tools-that-the-build-image-does-not-have-image-blocks) `meson` (proven with dav1d for 64-bit x86); their options come from `koval.toml`, a recipe or the request (`cmake_args`, `configure_args`, `make_args`, `meson_args`, `source_dir`). x86_64 and i686 (Debian 12 and newer; see [koval-toml.md](koval-toml.md#32-bit-x86-i686-unknown-linux-gnu)).
 - **Compiler flags in Makefile and autotools projects:** the `CFLAGS` KOVAL sets replace a `CFLAGS ?= -O3` or `configure`'s default; `-O2` is added when no level is chosen in `koval.toml`. CMake builds are `Release`.
 - **Run-time CPU dispatch** can fail the ISA scan (`KV-B0002`) when the scan cannot prove the CPUID guard.
 - A build log over 4 MiB is cut in the middle: its beginning and its end are kept.
 
-### 20 popular projects (2026-12-25, Ivy Bridge)
+### 20 popular projects (2027-01-02, Ivy Bridge)
 
-Measured without changes to upstream source, with a short check of each result, partly on an earlier server build from the same day (from `site/compat/index.html`):
+Built in real microVMs, without changes to upstream source and at the same commits as on 2026-12-25, by a server that was set up like a new
+one: C, Rust, the scanner and SWARog as signed plugins, the block `meson` with the real Meson. Each project was first built as it is; then, if it failed
+or its program did not run, with exactly the command that KOVAL printed. A short check used each result. The images were made offline for tests from the
+same sources of SWARog, not by the image scripts from end to end; Firecracker ran without its jailer.
 
 | Result | Projects |
 |---|---|
-| **Build as they are (13)** | llama.cpp `b068191`, xxHash `e626a72`, zstd `f8745da` (with `swarog-as` test image), whisper.cpp `96ec4d9`, lz4 `ebb370c`, brotli `eb91887`, SQLite `0587294`, libjpeg-turbo `a09e168`, OpenBLAS `e016600` (static library only, asks server CPU without option), hexyl `0.17.0`, ripgrep `496a9db`, fd `d5e5384`, bat `61398f0` (last three with warning) |
-| **Build with options (3)** | BLIS `e8566eb` (CPU family name), ncnn `404c75f` (limit CPU copies), x265 `b81f650` (subfolder + static lib). On this branch, KOVAL suggests these options after a failed build |
-| **Do not build yet (4)** | curl `43f2ebf` (missing OpenSSL dev packages), dav1d `0218c8d` (Meson), FFTW `7184fc7` (git lacks generated files), BitNet `0b341e5` (install step asks for a missing file; works when built by hand with SWARog) |
+| **Build as they are (13)** | llama.cpp `b068191`, xxHash `e626a72`, zstd `f8745da` (these three rebuilt with SWARog by themselves), whisper.cpp `96ec4d9`, lz4 `ebb370c`, brotli `eb91887`, SQLite `0587294`, libjpeg-turbo `a09e168`, OpenBLAS `e016600` (static library only, asks the server's CPU without an option), hexyl `0.17.0`, ripgrep `496a9db`, fd `d5e5384`, bat `61398f0` (the last three with a warning: AVX2 code whose CPU test is not proven) |
+| **Build with the options KOVAL suggests (3)** | BLIS `e8566eb` (CPU family name), ncnn `404c75f` (leaves out the copies for other CPUs), x265 `b81f650` (subfolder and static library) |
+| **Do not build (4)** | dav1d 1.5.5 (Meson builds it, but its AVX2 and AVX-512 code in `.asm` files cannot be proven to be guarded, so it is refused; see below), curl `43f2ebf` (missing OpenSSL development packages), FFTW `7184fc7` (git lacks generated files), BitNet `0b341e5` (its install step asks for a file that is never made; works when built by hand with SWARog) |
+
+dav1d builds with `meson_args = ["-Denable_asm=false"]`, or with `on_violation = "warn"` in a `koval.toml` of its own; both programs decoded two small
+AV1 files (8 and 10 bits) to the same bytes as libaom. KOVAL does not suggest that option itself, so dav1d is not counted.
+
+Times and memory on a 4-core i5-3450 with 3 virtual CPUs: most take one half to four minutes; OpenBLAS 12, llama.cpp 28 (two builds and the
+scans), ncnn 37 minutes until it is refused and then 5 with the options. The build machine used 0.4 to 2 GiB, for ncnn as it is all of its 4 GiB.
 
 Earlier smaller trials (2026-12-21 to 23) also built Rust crates `regex`, `memchr`, `sha2`, `crc32fast` inside a test program, `hexyl 0.17.0` with one command, and `lz4 1.10.0` for 32-bit x86.
 

@@ -522,8 +522,8 @@ A project with a `meson.build`, and no `CMakeLists.txt` beside it, is built with
 Meson. Meson is not in the build image: the server needs the
 [block](#tools-that-the-build-image-does-not-have-image-blocks) `meson`, which the
 project then gets by itself; without it the job fails before the VM starts and
-says so. **Not yet proven with the real Meson**: until now this was tried with a
-stand-in that takes the same commands.
+says so. Tried with Meson 1.7.0: a small project for 64-bit and 32-bit x86, and dav1d
+1.5.5 for 64-bit.
 
 - Koval runs `meson setup --prefix=/usr --libdir=lib --buildtype=release
   --wrap-mode=nodownload`, then `meson compile` and `meson install`. Flags of the
