@@ -98,6 +98,20 @@ const KNOWN: &[&str] = &[
     known!("{function} is exported: any module can call it"),
     known!("the ifunc resolver {resolver} takes the address of {function}, but what it returns cannot be followed"),
     known!("the address of {function} is taken: it may be called through a pointer"),
+    known!("the address of {function} is taken at {place} without a test of {feature}"),
+    known!("{function} is entered from {place} without a test of {feature}"),
+    known!("the address of {function} is stored in data at {address}"),
+    known!("other modules or the loader can enter {function}"),
+    known!("code outside every known function reaches {function} or takes its address at {address}"),
+    known!("the bytes at {place} could make an address of {function} in a way that is not followed"),
+    known!("{function} can be entered behind its start, through {place}"),
+    known!("the program runs into bytes that do not decode, and they could take any address"),
+    known!("the loader writes addresses into this file in a way that is not read"),
+    known!("the tables for exceptions of this file cannot be read"),
+    known!("the code at {address} computes with the address of a function"),
+    known!("what is at {address} could write a flag that holds CPU features, in a way that is not followed"),
+    known!("this file is too large to look for every address in it"),
+    known!("a second proof would call it guarded, but it does not count yet"),
     known!("code outside every known function"),
     known!("this instruction starts inside another one: a branch leads into the middle of an instruction, or data is decoded as code"),
     known!("the analysis found no path to this code"),
@@ -166,21 +180,23 @@ fn sentence(text: &str) -> Option<Said> {
     Some(Text::new(&crate::LANGUAGES, known, args).into())
 }
 
-/// A sentence of a tool, several with `; ` between them, or one behind its
-/// code (`no_guard: this file has ...`).
+/// One sentence, or several with `; ` between them, when all are known.
+fn sentences(text: &str) -> Option<Said> {
+    sentence(text).or_else(|| Some(Said::join(&text.split("; ").map(sentence).collect::<Option<Vec<Said>>>()?, "; ")))
+}
+
+/// What a tool says: its sentences, or those behind a code
+/// (`no_guard: this file has ...`).
 pub fn said(text: &str) -> Said {
-    if let Some(s) = sentence(text) {
+    if let Some(s) = sentences(text) {
         return s;
     }
     if let Some((code, rest)) = text.split_once(": ").filter(|(c, _)| !c.is_empty() && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())) {
-        if let Some(s) = sentence(rest) {
+        if let Some(s) = sentences(rest) {
             return Said::from(format!("{code}: ")) + &s;
         }
     }
-    match text.split("; ").map(sentence).collect::<Option<Vec<Said>>>() {
-        Some(all) => Said::join(&all, "; "),
-        None => text.into(),
-    }
+    text.into()
 }
 
 /// The answer that did not come: `isaguard::Failure`.

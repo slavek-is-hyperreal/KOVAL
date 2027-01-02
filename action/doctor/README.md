@@ -113,7 +113,8 @@ nothing about AVX2. Code under a resolver that asks another module for the
 CPU features (glibc's own libraries) stays `unknown`. *Unguarded* means the file has no dispatch mechanism at
 all, so the instruction runs on every CPU: a real bug for your `min-cpu`.
 *Unknown* means "not proven": the guard may be there but the analysis cannot
-see it.
+see it. So does a site that only the doctor's second proof shows, for functions
+called through pointers: that proof is in the report, but it does not count yet.
 
 Be honest about it: **false "unknown" exist.** Flags kept in heap objects or
 passed as arguments, dispatch tables (ffmpeg, dav1d, ggml), libraries with

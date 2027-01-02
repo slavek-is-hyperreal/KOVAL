@@ -5,7 +5,8 @@
 //! instruction is accepted when the doctor's data-flow proof says every path
 //! to it passes a CPUID test of the features it needs (`cpuid_branch`), for an
 //! ifunc implementation on the path of the resolver that returns it
-//! (`ifunc`). Any other kind of evidence is refused. Everything else is
+//! (`ifunc`). Any other kind of evidence is refused, `address_origin` too: that
+//! proof is new, and nobody but its author has tried to break it. Everything else is
 //! `unguarded` (the file has no feature test at all) or `unknown` (with a
 //! reason) and fails as before.
 //!
@@ -34,9 +35,9 @@ use schema::scan::{clean, Counts, Proof};
 
 /// Part of the cache key: bump when what is accepted changes, or what a cached
 /// job's metadata says about the check.
-pub const POLICY_VERSION: u32 = 5;
-/// Kinds of evidence that are a proof (`swarog_doctor::analyze::GuardEvidence`).
-pub const PROOFS: [&str; 2] = ["cpuid_branch", "ifunc"];
+pub const POLICY_VERSION: u32 = 7;
+// Kinds of evidence that are a proof: the same here as in the report.
+pub use swarog_doctor::level2::PROOFS;
 /// First argument of the server binary that runs one analysis.
 pub const SUBCOMMAND: &str = "__isa-guard";
 
@@ -483,6 +484,12 @@ __attribute__((noinline)) static void add_base(int *a) { for (int i = 0; i < 8; 
     pub(crate) const IFUNC_WRONG: &str = "static void (*resolve(void))(int *) { __builtin_cpu_init(); return __builtin_cpu_supports(\"sse4.2\") ? add_avx2 : add_base; }\n\
          void add(int *a) __attribute__((ifunc(\"resolve\")));\nstatic int a[8]; int main(void) { add(a); return a[0]; }";
 
+    /// The address goes into an object on the heap, after the test: the doctor
+    /// proves it by where the address comes from (`address_origin`).
+    pub(crate) const POINTER: &str = "#include <stdlib.h>\nstruct ops { int pad[6]; void (*f)(int *); };\n\
+         __attribute__((noinline)) static void fill(struct ops *o) { o->f = add_base; if (__builtin_cpu_supports(\"avx2\")) { __asm__ volatile(\"\"); o->f = add_avx2; } }\n\
+         static int a[8]; int main(void) { struct ops *o = malloc(sizeof *o); __builtin_cpu_init(); fill(o); o->f(a); return a[0]; }";
+
     pub(crate) fn compile(dir: &Path, name: &str, main: &str) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
         let src = dir.join(format!("{}.c", name));
@@ -547,6 +554,37 @@ mod tests {
         assert_eq!(j.unproven[0].unguarded, scans[0].by_needs);
         let t = violations_text(&j.remaining);
         assert!(t.contains("UNGUARDED (no_guard:") && t.contains("vpaddd"), "{:?}", t);
+    }
+
+    /// The second proof holds, and nobody takes that for a proof (yet): the
+    /// build stops as before, and the record says what it would prove.
+    #[test]
+    fn a_proof_by_the_origin_of_an_address_is_not_accepted() {
+        let d = dir("pointer");
+        let bin = compile(&d, "pointer", POINTER);
+        let kinds = |k: &[&str]| swarog_doctor::scan::prove(&bin, &ivy(), &k.iter().map(|x| x.to_string()).collect::<Vec<_>>()).unwrap();
+        let asked = kinds(&["cpuid_branch", "ifunc", "address_origin"]);
+        assert!(asked.guarded.contains_key("address_origin") && asked.unknown.is_empty(), "{asked:?}");
+        std::fs::remove_dir_all(d).ok();
+        assert!(!PROOFS.contains(&"address_origin"));
+        let (scans, j, p) = judged("pointer", POINTER);
+        assert_eq!((j.remaining[0].outside, &j.remaining[0].by_needs), (scans[0].outside, &scans[0].by_needs));
+        assert!(j.guarded.is_empty() && p.guarded.is_empty());
+        assert_eq!(j.unproven[0].reasons, [("address_taken".to_string(), scans[0].outside)].into());
+        let why = j.remaining[0].violations[0].reason.clone().unwrap();
+        assert!(why.starts_with("address_taken: ") && why.ends_with("; a second proof would call it guarded, but it does not count yet"), "{why}");
+        assert!(crate::tool_words::said(&why).line().is_some(), "{why}");
+        assert!(violations_text(&j.remaining).contains("guard UNKNOWN (address_taken:"), "{:?}", j.remaining);
+    }
+
+    /// Both proofs say why not, in sentences that the server can translate.
+    #[test]
+    fn the_second_reason_is_said_too() {
+        let (_, j, _) = judged("pointer-data", &POINTER.replace("static int a[8];", "void (*volatile keep)(int *) = add_avx2; static int a[8];"));
+        let why = j.remaining[0].violations[0].reason.clone().unwrap();
+        assert!(why.starts_with("address_taken: the address of add_avx2 is taken") && why.contains("; the address of add_avx2 is stored in data at 0x"), "{why}");
+        let said = crate::tool_words::said(&why);
+        assert_ne!(said.line().map(|l| l.pl), None, "{why}");
     }
 
     #[test]

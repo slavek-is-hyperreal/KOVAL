@@ -253,10 +253,12 @@ pub fn prove(path: &Path, flags: &[String], proofs: &[String]) -> Result<Proof, 
     for f in &a.functions {
         for g in &f.sites {
             let key = g.features.join("+");
-            let kind = g.evidence.as_ref().map(|e| e.kind);
-            if let (GuardState::Guarded, Some(kind)) = (g.guard, kind.filter(|k| proofs.iter().any(|p| p == k))) {
-                *p.guarded.entry(kind.to_string()).or_default().entry(key).or_insert(0) += g.count;
-                tests.extend(g.evidence.iter().flat_map(|e| e.tests.iter().cloned()));
+            // A proof that the report does not count (`level2::PROOFS`) is taken
+            // only by who asks for it by name.
+            let evidence = g.evidence.as_ref().or(g.origin_evidence.as_ref());
+            if let Some(e) = evidence.filter(|e| proofs.iter().any(|p| p == e.kind)) {
+                *p.guarded.entry(e.kind.to_string()).or_default().entry(key).or_insert(0) += g.count;
+                tests.extend(e.tests.iter().cloned());
                 continue;
             }
             let (state, code, text) = match (g.guard, &g.reason) {
@@ -266,7 +268,14 @@ pub fn prove(path: &Path, flags: &[String], proofs: &[String]) -> Result<Proof, 
                     "unknown_evidence",
                     "the analysis calls this guarded on evidence the server does not accept".to_string(),
                 ),
-                (GuardState::Unknown, Some(r)) => ("unknown", r.code, r.text.clone()),
+                (GuardState::Unknown, Some(r)) => {
+                    let more = match (&g.origin_evidence, &g.origin_reason) {
+                        (Some(_), _) => "; a second proof would call it guarded, but it does not count yet".to_string(),
+                        (None, Some(o)) => format!("; {}", o.text),
+                        (None, None) => String::new(),
+                    };
+                    ("unknown", r.code, r.text.clone() + &more)
+                }
                 (GuardState::Unknown, None) => ("unknown", "no_proof", "no proof was made".to_string()),
             };
             let counts = if state == "unguarded" { &mut p.unguarded } else { &mut p.unknown };

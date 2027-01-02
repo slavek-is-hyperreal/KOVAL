@@ -12,21 +12,29 @@
 //! 2. Entry facts. What is proven at a function's entry is what every call
 //!    and jump to it proves; a function that can be reached in any other way
 //!    (exported, address taken, unknown code) starts with nothing.
+//!
+//! What stays unproven because of a pointer gets a second, separate proof
+//! (`origin`).
 
 use crate::analyze::{demangle, Func};
 use crate::cpu::{self, Facts, IMPOSSIBLE};
 use crate::elf::Elf;
-use crate::flow::{reads_at, unsaved, Events, Flow, Memory, Outcome, Region, Unit, World};
-use crate::image::{noreturn_name, Image};
+use crate::flow::{
+    conventional, keeps_its_frame, reads_at, reads_return_address, takes_at, unsaved, written, Events, Flow, Memory, Outcome, Region, Unit, World,
+};
+use crate::image::{noreturn_name, twice_name, Image};
 use crate::value::{Loss, V};
 use iced_x86::{
     Decoder, DecoderOptions, FlowControl, Instruction, InstructionInfoFactory, Mnemonic, OpAccess,
     OpKind, Register,
 };
 use serde::Serialize;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
+
+mod entries;
+mod origin;
 
 /// More functions than this involved in feature tests: give up.
 const MAX_UNITS: usize = 20_000;
@@ -35,6 +43,12 @@ const MAX_ROUNDS: usize = 40;
 /// a file that needs more is `too_complex` (the count, not a clock, so the
 /// answer is the same on every machine).
 const TOTAL_BUDGET: u64 = 100_000_000;
+/// So many functions are looked at, one called by the other, for what happens
+/// to the registers.
+const MAX_CHAIN: usize = 64;
+/// An address in a register that is no argument is followed through so many
+/// functions that leave it there.
+const TAKEN_DEPTH: u32 = 3;
 /// A function of at most this many bytes is followed when it is given a
 /// pointer to a feature cell.
 const MAX_FOLLOW: u64 = 4096;
@@ -43,6 +57,19 @@ const SLACK: u64 = 64;
 /// A function of at most this many instructions that reads a feature cell is
 /// taken for an accessor: the caller chooses the feature.
 const SMALL: usize = 150;
+
+/// Kinds of evidence (`GuardEvidence::kind`) that count as a proof: in the
+/// totals, for the exit code, in the GitHub Action and in KOVAL's server. This
+/// is the one place to change. `ORIGIN`, the second proof, joins it when
+/// somebody else has tried to break it; until then the report says what it
+/// would prove (`origin_evidence`), and the site stays `unknown`.
+pub const PROOFS: [&str; 2] = ["cpuid_branch", "ifunc"];
+/// The kind of evidence of the second proof.
+pub const ORIGIN: &str = "address_origin";
+
+pub fn counts(kind: &str) -> bool {
+    PROOFS.contains(&kind)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Use {
@@ -74,6 +101,7 @@ impl Ref {
 }
 
 const NO_FN: u32 = u32::MAX;
+const SHT_RELR: u32 = 19;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Ends {
@@ -90,6 +118,8 @@ pub struct Collector<'a> {
     data: Vec<Ref>,
     /// Constant data addresses the code names.
     consts: Vec<u64>,
+    /// For the second proof.
+    seen: origin::Seen,
     ends: Vec<Ends>,
     info: InstructionInfoFactory,
     /// Where the previous instruction continues, and its function.
@@ -104,6 +134,7 @@ impl<'a> Collector<'a> {
             code: Vec::new(),
             data: Vec::new(),
             consts: Vec::new(),
+            seen: origin::Seen::default(),
             ends: vec![Ends::default(); functions],
             info: InstructionInfoFactory::new(),
             falls: None,
@@ -131,6 +162,7 @@ impl<'a> Collector<'a> {
     }
 
     pub fn visit(&mut self, x: &Instruction, f: Option<usize>, fs: &[Func], aligned: bool) {
+        self.seen.visit(self.image, self.fixed, x, f, fs, aligned);
         let ip = x.ip();
         let flow = x.flow_control();
         let falls = if aligned { self.falls.take() } else { None };
@@ -177,6 +209,18 @@ impl<'a> Collector<'a> {
         }
     }
 
+    /// It writes to its memory operand (a `push` writes somewhere else).
+    fn writes(&mut self, x: &Instruction) -> bool {
+        let info = self.info.info(x);
+        (0..x.op_count()).any(|i| {
+            x.op_kind(i) == OpKind::Memory
+                && matches!(
+                    info.op_access(i),
+                    OpAccess::Write | OpAccess::CondWrite | OpAccess::ReadWrite | OpAccess::ReadCondWrite
+                )
+        })
+    }
+
     fn memory(&mut self, x: &Instruction, f: Option<usize>) {
         let ip = x.ip();
         let (b, i) = (x.memory_base(), x.memory_index());
@@ -188,6 +232,9 @@ impl<'a> Collector<'a> {
             return;
         };
         let direct = x.is_ip_rel_memory_operand() || b == Register::None && i == Register::None;
+        if x.mnemonic() != Mnemonic::Lea && self.image.region(a) == Region::Const && self.writes(x) {
+            self.image.store_to(a);
+        }
         if x.mnemonic() == Mnemonic::Lea || !direct {
             self.add(a, ip, f, Use::Take);
             return;
@@ -216,13 +263,7 @@ impl<'a> Collector<'a> {
             }
             Region::Code => {
                 // Data in code; only a write matters.
-                let w = self
-                    .info
-                    .info(x)
-                    .used_memory()
-                    .iter()
-                    .any(|m| matches!(m.access(), OpAccess::Write | OpAccess::ReadWrite));
-                if w {
+                if self.writes(x) {
                     self.add(a, ip, f, Use::Take);
                 }
             }
@@ -277,6 +318,9 @@ pub enum Verdict {
         /// The proof goes through the implementation an ifunc resolver
         /// returns: (resolver, implementation), function indices.
         ifunc: Option<(usize, usize)>,
+        /// The second proof: where the address of a function on the way is
+        /// taken, "0x… in function"; `None`: the first one.
+        named: Option<Vec<String>>,
     },
     Unproven {
         /// CPU features proven on every path, not enough for the site.
@@ -285,11 +329,23 @@ pub enum Verdict {
     },
 }
 
+/// The answer of the second proof where it does not count.
+#[derive(Debug, Clone)]
+pub enum Origin {
+    /// It would say that the site is guarded.
+    Proven(Rc<Verdict>),
+    Not(Rc<Reason>),
+}
+
 #[derive(Debug, Default)]
 pub struct Result2 {
     /// One per need, shared between sites with the same proof; `None`: level 2
     /// does not apply to this file.
     pub verdicts: Vec<Option<Rc<Verdict>>>,
+    /// What the second proof says of a need that the first one left, or why it
+    /// says nothing either; `None`: it was not asked, or its word counts and
+    /// is in `verdicts`.
+    pub origins: Vec<Option<Origin>>,
     pub flags: Vec<FeatureFlag>,
     pub analysed: usize,
     pub not_analysable: usize,
@@ -326,6 +382,14 @@ struct File<'a> {
     units: RefCell<HashMap<usize, Rc<Unit>>>,
     reads: RefCell<HashMap<u64, u16>>,
     broken: RefCell<HashMap<u64, u16>>,
+    takes: RefCell<HashMap<(u64, u32), u16>>,
+    /// Addresses that the code takes or finds in the data, sorted, and those
+    /// that it computes from them.
+    named: Vec<u64>,
+    /// Starts of functions that are called, or whose address is taken.
+    called: BTreeSet<u64>,
+    derived: RefCell<BTreeSet<u64>>,
+    changes: RefCell<HashMap<u64, (u16, u16)>>,
     /// The `lea`s of `(de)register_tm_clones`.
     tm_ips: BTreeSet<u64>,
     /// Units of the ifunc resolvers.
@@ -391,6 +455,25 @@ fn func_at(fs: &[Func], a: u64) -> Option<usize> {
     (i > 0 && a < fs[i - 1].end).then(|| i - 1)
 }
 
+impl File<'_> {
+    /// `World::takes`, through at most `depth` functions.
+    fn taken_over(&self, a: u64, depth: u32) -> u16 {
+        if depth == 0 || self.image.import(a).is_some() {
+            return 0;
+        }
+        let Some(f) = self.func_at(a).filter(|f| self.fs[*f].start == a) else {
+            // Code of no known function may use any of them.
+            return !conventional();
+        };
+        if let Some(r) = self.takes.borrow().get(&(a, depth)) {
+            return *r;
+        }
+        let r = takes_at(&self.unit(self.unit_of[f]), a, &|t| self.taken_over(t, depth - 1));
+        self.takes.borrow_mut().insert((a, depth), r);
+        r
+    }
+}
+
 impl World for File<'_> {
     fn region(&self, a: u64) -> Region {
         self.image.region(a)
@@ -447,6 +530,68 @@ impl World for File<'_> {
         }
         self.broken.borrow_mut().insert(a, r);
         r
+    }
+    fn takes(&self, a: u64) -> u16 {
+        self.taken_over(a, TAKEN_DEPTH)
+    }
+    fn changes(&self, a: u64) -> (u16, u16) {
+        if let Some(r) = self.changes.borrow().get(&a) {
+            return *r;
+        }
+        let (mut general, mut vector) = (0u16, 0u16);
+        let mut seen = BTreeSet::new();
+        let mut work = vec![a];
+        while let Some(t) = work.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            let f = self.func_at(t).filter(|f| self.fs[*f].start == t);
+            let Some(f) = f.filter(|_| seen.len() <= MAX_CHAIN) else {
+                (general, vector) = (!0, !0);
+                break;
+            };
+            let u = self.unit(self.unit_of[f]);
+            let (g, v) = written(&u);
+            (general, vector) = (general | g, vector | v);
+            for (i, x) in u.code.iter().enumerate() {
+                let to = x.near_branch_target();
+                let on = u.code.get(i + 1).is_some_and(|y| y.ip() == x.next_ip());
+                let pad = matches!(x.mnemonic(), Mnemonic::Nop | Mnemonic::Int3);
+                match x.flow_control() {
+                    FlowControl::Return | FlowControl::Exception => {}
+                    FlowControl::Next if on || pad => {}
+                    FlowControl::Interrupt if pad => {}
+                    FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch if u.contains(to) => {
+                        if !on && x.flow_control() == FlowControl::ConditionalBranch {
+                            work.push(0);
+                        }
+                    }
+                    FlowControl::Call | FlowControl::UnconditionalBranch => work.push(to),
+                    // Any other code may run now.
+                    _ => work.push(0),
+                }
+            }
+        }
+        let r = (general, vector);
+        self.changes.borrow_mut().insert(a, r);
+        r
+    }
+    fn for_others(&self, a: u64) -> bool {
+        behind(self.elf, self.bytes, self.fs, a).is_none_or(|f| self.called.contains(&f))
+    }
+    fn named(&self, a: u64) -> bool {
+        self.named.binary_search(&a).is_ok() || self.derived.borrow().contains(&a)
+    }
+    fn derive(&self, a: u64) {
+        self.derived.borrow_mut().insert(a);
+    }
+    fn twice(&self, a: u64) -> bool {
+        if let Some(n) = self.image.import(a) {
+            return twice_name(n);
+        }
+        self.func_at(a).filter(|f| self.fs[*f].start == a).is_some_and(|f| {
+            self.fs[f].names.iter().any(|n| twice_name(n)) || reads_return_address(&self.unit(self.unit_of[f]), a)
+        })
     }
     fn no_pointer(&self, ip: u64) -> bool {
         self.tm_ips.contains(&ip)
@@ -622,6 +767,7 @@ struct Solver<'a> {
     file: File<'a>,
     code: Vec<Ref>,
     data: Vec<Ref>,
+    seen: origin::Seen,
     pointers: Vec<(u64, u64, bool)>,
     /// Objects with a size: (start, end, name), sorted.
     symbols: Vec<(u64, u64, String)>,
@@ -648,6 +794,10 @@ struct Solver<'a> {
     mem: Memory,
     /// Instructions evaluated so far.
     spent: u64,
+    holds: OnceCell<Rc<origin::Holds>>,
+    /// Units that can be entered behind their start, where a test of their own
+    /// may be skipped, and how: nothing in them is taken for tested.
+    inside: BTreeMap<usize, String>,
 }
 
 fn range(v: &[Ref], lo: u64, hi: u64) -> &[Ref] {
@@ -658,7 +808,8 @@ fn range(v: &[Ref], lo: u64, hi: u64) -> &[Ref] {
 
 /// Proves guards for `needs`. `resolvers`: the functions that are ifunc
 /// resolvers (their returned pointers are calls made with what is proven on
-/// the path that returns each).
+/// the path that returns each). `unread`: the program runs into bytes that do
+/// not decode, or not all its branches were followed.
 pub fn solve(
     c: Collector,
     e: &Elf,
@@ -666,9 +817,11 @@ pub fn solve(
     fs: &[Func],
     needs: &[Need],
     resolvers: &BTreeSet<usize>,
+    unread: bool,
 ) -> Result2 {
     let mut none = Result2 {
         verdicts: needs.iter().map(|_| None).collect(),
+        origins: needs.iter().map(|_| None).collect(),
         ..Default::default()
     };
     if e.bitness != 64 || needs.is_empty() {
@@ -705,14 +858,36 @@ pub fn solve(
         .map(|r| r.ip)
         .collect();
     s.file.tm_ips = tm;
-    if !s.cells() {
+    // What is found about ways in and writes takes results away, and with them
+    // other results.
+    let mut entries = None;
+    for _ in 0..MAX_ROUNDS {
+        if !s.cells() {
+            break;
+        }
+        match s.entries(needs) {
+            Ok(e) if !s.doubts(&e) => {
+                entries = Some(e);
+                break;
+            }
+            Ok(_) => {}
+            Err(why) => {
+                let r = why.reason();
+                none.refuse(r.code, &r.text);
+                return none;
+            }
+        }
+    }
+    let Some(entries) = entries else {
         none.refuse(
             "too_complex",
             "the CPU feature tests of this file are too large to analyse",
         );
         return none;
-    }
-    s.verdicts(needs)
+    };
+    let mut r = s.verdicts(needs, &entries);
+    s.second(needs, unread, &mut r);
+    r
 }
 
 impl<'a> Solver<'a> {
@@ -723,8 +898,9 @@ impl<'a> Solver<'a> {
         fs: &'a [Func],
         resolvers: &BTreeSet<usize>,
     ) -> Solver<'a> {
-        let (mut code, mut data, mut consts, image, ends) =
-            (c.code, c.data, c.consts, c.image, c.ends);
+        let (mut code, mut data, mut consts, mut seen, image, ends) =
+            (c.code, c.data, c.consts, c.seen, c.image, c.ends);
+        seen.sort();
         consts.sort_unstable();
         consts.dedup();
         code.sort_by_key(|r| (r.to, r.ip));
@@ -739,7 +915,9 @@ impl<'a> Solver<'a> {
             i
         }
         for r in &code {
-            if r.kind != Use::Jump || r.from == NO_FN {
+            // The stubs for other modules can stand in one known function, but
+            // a jump to one of them leaves this file.
+            if r.kind != Use::Jump || r.from == NO_FN || image.import(r.to).is_some() {
                 continue;
             }
             if let Some(t) = func_at(fs, r.to) {
@@ -794,6 +972,9 @@ impl<'a> Solver<'a> {
         {
             outs.entry(r.from as usize).or_default().push(r.to);
         }
+        let called = code.iter().filter(|r| r.kind != Use::Jump).map(|r| r.to);
+        let called: BTreeSet<u64> = called.chain(pointed.iter().copied()).collect();
+        let others = |a: u64| behind(e, b, fs, a).is_none_or(|f| called.contains(&f));
         let mut noreturn: BTreeSet<u64> = BTreeSet::new();
         loop {
             let n = noreturn.len();
@@ -805,7 +986,7 @@ impl<'a> Solver<'a> {
                 let stops =
                     |t: &u64| noreturn.contains(t) || image.import(*t).is_some_and(noreturn_name);
                 let jumps = outs.get(&i).map_or(&[][..], |v| v);
-                if jumps.iter().all(stops) && ends_for_good(e, b, f) {
+                if jumps.iter().all(stops) && ends_for_good(e, b, f, &stops, &others) {
                     noreturn.insert(f.start);
                 }
             }
@@ -813,19 +994,24 @@ impl<'a> Solver<'a> {
                 break;
             }
         }
-        let sized = |v: &[crate::elf::Symbol], exported: bool| {
+        let sized = |v: &[crate::elf::Symbol]| {
             let mut o: Vec<(u64, u64, String)> = v
                 .iter()
-                .filter(|s| s.typ == 1 && s.defined && s.size > 0 && (!exported || s.exported()))
+                .filter(|s| s.typ == 1 && s.defined && s.size > 0)
                 .map(|s| (s.value, s.value + s.size, s.name.clone()))
                 .collect();
             o.sort();
             o
         };
-        let mut symbols = sized(&e.symtab, false);
-        symbols.extend(sized(&e.dynsym, false));
+        let mut symbols = sized(&e.symtab);
+        symbols.extend(sized(&e.dynsym));
         symbols.sort();
         symbols.dedup();
+        let takes = code.iter().chain(&data).filter(|r| r.kind == Use::Take).map(|r| r.to);
+        let words = pointers.iter().map(|p| p.1);
+        let mut named: Vec<u64> = takes.chain(words).collect();
+        named.sort_unstable();
+        named.dedup();
         let resolver_units: BTreeSet<usize> = resolvers.iter().map(|i| unit_of[*i]).collect();
         let interesting = ends
             .iter()
@@ -850,14 +1036,26 @@ impl<'a> Solver<'a> {
                 units: RefCell::new(HashMap::new()),
                 reads: RefCell::new(HashMap::new()),
                 broken: RefCell::new(HashMap::new()),
+                takes: RefCell::new(HashMap::new()),
+                named,
+                called,
+                derived: RefCell::new(BTreeSet::new()),
+                changes: RefCell::new(HashMap::new()),
                 tm_ips: BTreeSet::new(),
                 resolvers: resolver_units,
             },
             code,
             data,
+            seen,
             pointers,
             symbols,
-            exported: sized(&e.dynsym, true),
+            // Found by name, whatever type and size the symbol has.
+            exported: e
+                .dynsym
+                .iter()
+                .filter(|s| s.exported() && s.value != 0)
+                .map(|s| (s.value, s.value.saturating_add(s.size.max(1)), s.name.clone()))
+                .collect(),
             runtime: Vec::new(),
             interesting,
             cells: BTreeMap::new(),
@@ -878,6 +1076,8 @@ impl<'a> Solver<'a> {
             events: BTreeMap::new(),
             mem: Memory::default(),
             spent: 0,
+            holds: OnceCell::new(),
+            inside: BTreeMap::new(),
         }
     }
 
@@ -963,7 +1163,13 @@ impl<'a> Solver<'a> {
             queued.remove(&u);
             let unit = self.file.unit(u);
             let mut ev = Events::default();
-            let o = Flow::new(&self.file, &self.mem, &mut ev, &mut memo).unit(&unit);
+            let o = match self.inside.get(&u) {
+                Some(why) => Outcome {
+                    fail: Some(why.clone()),
+                    ..Default::default()
+                },
+                None => Flow::new(&self.file, &self.mem, &mut ev, &mut memo).unit(&unit),
+            };
             self.spent = self.spent.saturating_add(o.steps);
             if self.spent > TOTAL_BUDGET {
                 // `cells` gives up: nothing of these results is used.
@@ -1164,13 +1370,6 @@ impl<'a> Solver<'a> {
         if self.file.image.copied(a, hi) {
             return Err("another module's data is copied there".into());
         }
-        if let Some((_, _, n)) = self
-            .exported
-            .iter()
-            .find(|(lo, h, n)| *lo < hi && a < *h && !n.starts_with("__cpu_"))
-        {
-            return Err(format!("{} is exported: other modules can write it", n));
-        }
         let covering = self
             .symbols
             .iter()
@@ -1193,7 +1392,7 @@ impl<'a> Solver<'a> {
                 None => {
                     // No symbol says where the object starts. Accept only
                     // when no address that could be its start is taken.
-                    let s = self.file.image.section_start(a);
+                    let s = self.file.image.section_start(a).saturating_sub(SLACK);
                     let below = range(&self.data, s, hi + SLACK)
                         .iter()
                         .find(|r| r.kind == Use::Take && !self.tm_clones(r))
@@ -1219,6 +1418,11 @@ impl<'a> Solver<'a> {
                 }
             },
         };
+        // The run-time library's own are written by its own code alone.
+        let own = |n: &str| matches!(n, "__cpu_model" | "__cpu_features2");
+        if let Some((_, _, n)) = self.exported.iter().find(|(lo, h, n)| *lo < o.hi && o.lo < *h && !own(n)) {
+            return Err(format!("{} is exported: other modules can write it", n));
+        }
         if let Some((p, _, _)) = self
             .pointers
             .iter()
@@ -1299,7 +1503,7 @@ impl<'a> Solver<'a> {
                 && cmp(&w[1])
                 && at(&w[1]) == Some(r.to)
                 && w[1].op0_register().full_register() == w[0].op0_register().full_register();
-            pie || fixed
+            (pie || fixed) && skips(&x, w[2].ip())
         })
     }
 
@@ -1556,9 +1760,10 @@ impl<'a> Solver<'a> {
         }
     }
 
-    fn verdicts(&self, needs: &[Need]) -> Result2 {
+    /// Calls into every unit that the flow analysis and the references show,
+    /// and which of them are selections of a resolver.
+    fn incoming(&self) -> (Incoming, Selected) {
         let f = &self.file;
-        let taken = self.taken();
         // Calls and jumps between units: target unit to (from unit, ip, facts).
         let mut direct: BTreeSet<(u64, u64)> = BTreeSet::new();
         let mut incoming: Incoming = HashMap::new();
@@ -1619,68 +1824,23 @@ impl<'a> Solver<'a> {
                 selected.insert((f.unit_of[x], ip), (from, x));
             }
         }
-        // Entry facts: start from "everything" and weaken.
-        let mut open: HashMap<usize, Option<Reason>> = HashMap::new();
-        let mut entry: HashMap<usize, Facts> = HashMap::new();
-        let mut todo: Vec<usize> = needs
-            .iter()
-            .filter_map(|n| n.function.map(|i| f.unit_of[i]))
-            .collect();
-        let none = Vec::new();
-        while let Some(u) = todo.pop() {
-            if entry.contains_key(&u) {
-                continue;
-            }
-            let o = self.open(u, &taken);
-            let calls = incoming.get(&u).unwrap_or(&none);
-            let start = if o.is_some() || calls.is_empty() {
-                0
-            } else {
-                todo.extend(calls.iter().map(|c| c.0));
-                IMPOSSIBLE
-            };
-            entry.insert(u, start);
-            open.insert(u, o);
-        }
-        loop {
-            let mut changed = false;
-            let keys: Vec<usize> = entry.keys().copied().collect();
-            for u in keys {
-                if entry[&u] == 0 {
-                    continue;
-                }
-                let n = incoming.get(&u).unwrap_or(&none).iter().fold(
-                    IMPOSSIBLE,
-                    // A call the analysis never reached proves nothing.
-                    |a, (g, _, p)| a & p.map_or(0, |p| p | entry.get(g).copied().unwrap_or(0)),
-                );
-                if n != entry[&u] {
-                    entry.insert(u, n);
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        // A group of functions only reached from itself.
-        for x in entry.values_mut() {
-            if cpu::impossible(*x) {
-                *x = 0;
-            }
-        }
+        (incoming, selected)
+    }
+
+    fn verdicts(&self, needs: &[Need], e: &entries::Entries) -> Result2 {
+        let f = &self.file;
         let ctx = Context {
             s: self,
-            incoming: &incoming,
-            selected: &selected,
-            open: &open,
-            entry: &entry,
+            incoming: &e.incoming,
+            selected: &e.selected,
+            open: &e.open,
+            entry: &e.entry,
         };
         // The same facts for the same need in one function: one verdict (its
         // evidence is that of the first site).
         type Key = (Option<usize>, Option<Facts>, Option<Facts>, Facts);
         let mut known: HashMap<Key, Rc<Verdict>> = HashMap::new();
-        let verdicts = needs
+        let verdicts: Vec<Option<Rc<Verdict>>> = needs
             .iter()
             .map(|n| {
                 let at = n.function.and_then(|i| ctx.local(f.unit_of[i], n.ip));
@@ -1697,10 +1857,43 @@ impl<'a> Solver<'a> {
             })
             .collect();
         Result2 {
+            origins: vec![None; verdicts.len()],
             verdicts,
             flags: self.flags(),
             analysed: self.results.len(),
             not_analysable: self.results.values().filter(|o| o.fail.is_some()).count(),
+        }
+    }
+
+    /// The second proof, for what the first one left because of a pointer.
+    fn second(&self, needs: &[Need], unread: bool, r: &mut Result2) {
+        let asked = |v: &Option<Rc<Verdict>>| v.as_deref().is_some_and(origin::applies);
+        let wanted: BTreeSet<usize> = needs
+            .iter()
+            .zip(&r.verdicts)
+            .filter(|(_, v)| asked(v))
+            .filter_map(|(n, _)| n.function.map(|i| self.file.unit_of[i]))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let o = self.origins(&wanted, unread);
+        type Key = (Option<usize>, Facts, Option<Facts>, Facts);
+        type Said = Result<Rc<Verdict>, Option<Rc<Reason>>>;
+        let mut known: HashMap<Key, Said> = HashMap::new();
+        for (i, n) in needs.iter().enumerate() {
+            if !asked(&r.verdicts[i]) {
+                continue;
+            }
+            let local = n.function.map_or(0, |f| self.facts_at(self.file.unit_of[f], n.ip));
+            let said = known
+                .entry((n.function, local, n.facts, n.os))
+                .or_insert_with(|| o.verdict(self, n).map(Rc::new).map_err(|w| w.map(Rc::new)));
+            match said {
+                Ok(v) if counts(ORIGIN) => r.verdicts[i] = Some(v.clone()),
+                Ok(v) => r.origins[i] = Some(Origin::Proven(v.clone())),
+                Err(w) => r.origins[i] = w.clone().map(Origin::Not),
+            }
         }
     }
 
@@ -1844,6 +2037,7 @@ impl Context<'_, '_> {
                 callers: callers.iter().take(4).map(|a| f.place(*a)).collect(),
                 os_checked: (n.os != 0).then_some(p & n.os == n.os),
                 ifunc,
+                named: None,
             };
         }
         let missing = cpu::names(need & !all).join(", ");
@@ -1862,7 +2056,10 @@ impl Context<'_, '_> {
             return unproven(
                 0,
                 "not_analysable",
-                format!("{} cannot be analysed: {}", f.name(i), w),
+                match self.s.inside.get(&u) {
+                    Some(why) => why.clone(),
+                    None => format!("{} cannot be analysed: {}", f.name(i), w),
+                },
             );
         }
         if let Some(Some(r)) = self.open.get(&u) {
@@ -1971,9 +2168,51 @@ impl Context<'_, '_> {
     }
 }
 
+/// The function into which code at `a` runs, over padding; `None` when it comes
+/// to a trap or to no code.
+fn behind(e: &Elf, b: &[u8], fs: &[Func], a: u64) -> Option<u64> {
+    let code = e.vaddr_to_off(a).and_then(|o| b.get(o..b.len().min(o + 256)))?;
+    for x in Decoder::with_ip(64, code, a, DecoderOptions::NONE).iter() {
+        if x.mnemonic() == Mnemonic::Int3 {
+            return None;
+        }
+        if func_at(fs, x.ip()).is_some() || x.mnemonic() != Mnemonic::Nop {
+            return Some(x.ip());
+        }
+    }
+    None
+}
+
+/// From the comparison on, and with its result alone, the code comes to a jump
+/// that is taken when both sides are the same, and returns there.
+fn skips(x: &[Instruction], from: u64) -> bool {
+    let at = |a: u64| x.iter().position(|i| i.ip() == a);
+    let Some(i) = at(from) else {
+        return false;
+    };
+    let registers = |x: &&Instruction| {
+        x.flow_control() == FlowControl::Next && (0..x.op_count()).all(|k| x.op_kind(k) != OpKind::Memory)
+    };
+    let n = x[i..].iter().take(8).take_while(registers).count();
+    let Some(t) = x.get(i + n).filter(|x| matches!(x.mnemonic(), Mnemonic::Je)).and_then(|x| at(x.near_branch_target())) else {
+        return false;
+    };
+    let plain = |x: &&Instruction| matches!(x.mnemonic(), Mnemonic::Pop | Mnemonic::Nop);
+    x[t..].iter().find(|x| !plain(x)).is_some_and(|x| x.flow_control() == FlowControl::Return)
+}
+
 /// The last instruction of a function without returns and unknown jumps is a
 /// trap, an endless loop, or a call to a function that does not return.
-fn ends_for_good(e: &Elf, b: &[u8], f: &Func) -> bool {
+/// `stops`: a call there is known not to return. `others`: as in
+/// `World::for_others`; with room on the stack that it never gives back, the
+/// function cannot return through the code behind it.
+fn ends_for_good(
+    e: &Elf,
+    b: &[u8],
+    f: &Func,
+    stops: &dyn Fn(&u64) -> bool,
+    others: &dyn Fn(u64) -> bool,
+) -> bool {
     let Some(o) = e.vaddr_to_off(f.start) else {
         return false;
     };
@@ -1981,7 +2220,8 @@ fn ends_for_good(e: &Elf, b: &[u8], f: &Func) -> bool {
         return false;
     };
     let mut last = None;
-    for x in Decoder::with_ip(64, code, f.start, DecoderOptions::NONE).iter() {
+    let code: Vec<Instruction> = Decoder::with_ip(64, code, f.start, DecoderOptions::NONE).iter().collect();
+    for x in code.iter().copied() {
         if x.is_invalid() {
             return false;
         }
@@ -1989,10 +2229,13 @@ fn ends_for_good(e: &Elf, b: &[u8], f: &Func) -> bool {
             last = Some(x);
         }
     }
+    let stuck = |x: &Instruction| x.next_ip() >= f.end && keeps_its_frame(&code) && others(f.end);
     last.is_some_and(|x| match x.flow_control() {
         FlowControl::Exception | FlowControl::UnconditionalBranch => true,
-        // A call at the very end: the compiler knew it does not return.
-        FlowControl::Call | FlowControl::IndirectCall => x.next_ip() >= f.end,
+        FlowControl::Call => stops(&x.near_branch_target()) || stuck(&x),
+        FlowControl::IndirectCall => {
+            x.is_ip_rel_memory_operand() && stops(&x.ip_rel_memory_address()) || stuck(&x)
+        }
         _ => false,
     })
 }
