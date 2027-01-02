@@ -53,7 +53,7 @@ case ${1:?usage: ci-amd.sh PART} in
         sudo apt-get update -q; sudo apt-get install -y -q --no-install-recommends bubblewrap
         sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
         rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c llvm-tools
-        cargo test --workspace --locked ;;
+        cargo test --workspace --locked --no-fail-fast ;;
     vm)
         rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c llvm-tools
         python3 -I scripts/ci-vm-tests.py run sandbox

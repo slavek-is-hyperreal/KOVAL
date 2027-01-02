@@ -150,8 +150,11 @@ type Misses<'a> = &'a [(&'a str, &'a str)];
 
 /// A stripped fixed-address file has no unwind entries for the start-up code
 /// and libgcc's `__cpu_indicator_init`: the flag is used by code outside every
-/// known function, or its bounds are unknown.
+/// known function, or its bounds are unknown. Or numbers in that code are by
+/// chance the distance to the function that is looked at, which depends on
+/// where the linker and its version put both.
 const STRIPPED_FIXED: Misses = &[
+    ("fixed-stripped", "could make an address of"),
     ("fixed-stripped", "outside every known function"),
     ("fixed-stripped", "no symbol gives the object's bounds"),
 ];
