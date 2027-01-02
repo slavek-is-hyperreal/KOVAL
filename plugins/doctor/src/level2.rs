@@ -978,8 +978,7 @@ impl<'a> Solver<'a> {
                 let stops =
                     |t: &u64| noreturn.contains(t) || image.import(*t).is_some_and(noreturn_name);
                 let jumps = outs.get(&i).map_or(&[][..], |v| v);
-                let returns = |t: u64| func_at(fs, t).is_some() && !stops(&t);
-                if jumps.iter().all(stops) && ends_for_good(e, b, f, &returns) {
+                if jumps.iter().all(stops) && ends_for_good(e, b, f, &stops) {
                     noreturn.insert(f.start);
                 }
             }
@@ -2180,8 +2179,8 @@ fn skips(x: &[Instruction], from: u64) -> bool {
 
 /// The last instruction of a function without returns and unknown jumps is a
 /// trap, an endless loop, or a call to a function that does not return.
-/// `returns`: a function of this file that may return.
-fn ends_for_good(e: &Elf, b: &[u8], f: &Func, returns: &dyn Fn(u64) -> bool) -> bool {
+/// `stops`: a call there is known not to return.
+fn ends_for_good(e: &Elf, b: &[u8], f: &Func, stops: &dyn Fn(&u64) -> bool) -> bool {
     let Some(o) = e.vaddr_to_off(f.start) else {
         return false;
     };
@@ -2199,9 +2198,8 @@ fn ends_for_good(e: &Elf, b: &[u8], f: &Func, returns: &dyn Fn(u64) -> bool) -> 
     }
     last.is_some_and(|x| match x.flow_control() {
         FlowControl::Exception | FlowControl::UnconditionalBranch => true,
-        // A call at the very end: the compiler knew it does not return.
-        FlowControl::Call => x.next_ip() >= f.end && !returns(x.near_branch_target()),
-        FlowControl::IndirectCall => x.next_ip() >= f.end,
+        FlowControl::Call => stops(&x.near_branch_target()),
+        FlowControl::IndirectCall => x.is_ip_rel_memory_operand() && stops(&x.ip_rel_memory_address()),
         _ => false,
     })
 }

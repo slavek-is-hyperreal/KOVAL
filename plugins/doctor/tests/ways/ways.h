@@ -57,7 +57,8 @@ NAMED NI __attribute__((visibility("hidden"))) int has_avx2(void) {
 #ifdef __cplusplus
 extern "C" {
 #endif
-__attribute__((visibility("hidden"))) int have;
+// Not where the data ends: the start-up code compares that address.
+__attribute__((visibility("hidden"), aligned(64))) int have;
 #ifdef __cplusplus
 }
 #endif

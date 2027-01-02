@@ -29,7 +29,6 @@ const MAX_PAIRS: u64 = 2_000_000_000;
 const MAX_STEPS: u64 = 50_000_000;
 /// How far outside a function an address still counts as its own (`f - 8`).
 const NEAR: u64 = 64;
-const SHF_WRITE: u64 = 1;
 
 /// What the sweep notes for this proof, beside what `Collector` keeps.
 #[derive(Default)]
@@ -589,6 +588,9 @@ impl Solver<'_> {
         let got = e.sections.iter().filter(|s| s.name.starts_with(".got")).map(|s| s.addr);
         let got: Vec<u64> = got.filter(|a| self.named(*a)).collect();
         let bases = self.file_start();
+        let takes = [&self.seen.named[..], &self.data[..]].into_iter().flatten().filter(|r| r.kind == Use::Take).map(|r| r.to);
+        let mut tables: Vec<u64> = takes.chain(computed.named.iter().copied()).collect();
+        tables.sort_unstable();
         for (s, d) in self.contents() {
             let code = s.flags & elf::SHF_EXECINSTR != 0;
             for (i, w) in d.windows(4).enumerate() {
@@ -613,8 +615,15 @@ impl Solver<'_> {
                     got.iter().for_each(|base| found(base.wrapping_add(far)));
                 }
                 // In data that is written small numbers stand beside flags.
-                if s.flags & (elf::SHF_EXECINSTR | SHF_WRITE) == 0 && v != 0 && at & 3 == 0 {
+                if v != 0 && at & 3 == 0 && self.file.image.region(at) == Region::Const && !self.own_offset(at, far) {
                     found(at.wrapping_add(far));
+                    // From the start of its table: the next address below it
+                    // that code names. (Every address near it would make a
+                    // flag by chance in any large file.)
+                    let k = tables.partition_point(|t| *t <= at);
+                    if let Some(t) = k.checked_sub(1).map(|k| tables[k]).filter(|t| at - t <= TABLE) {
+                        found(t.wrapping_add(far));
+                    }
                 }
                 if code && i > 0 && d[i - 1] & 0xc7 == 0x05 {
                     // An immediate of up to 4 bytes can stand behind it.
@@ -1173,8 +1182,9 @@ impl Solver<'_> {
                 if fixed && is(v) && !(code && self.explained(v, at)) {
                     refuse(v, No::Hidden, at);
                 }
-                // A word of 8 bytes between the code: a way into the middle.
-                if fixed && code && d.get(i + 4..i + 8) == Some(&[0; 4]) && !self.explained(v, at) {
+                // A word of 8 bytes between the code, or not aligned in data: a
+                // way into the middle.
+                if fixed && (code || at & 3 != 0) && d.get(i + 4..i + 8) == Some(&[0; 4]) && !self.explained(v, at) {
                     if let Some(m) = f.func_at(v).filter(|m| f.fs[*m].start != v && used.contains(&f.unit_of[*m])) {
                         if !(self.own_table(at, f.unit_of[m], computed) && self.leads(f.unit_of[m], v)) {
                             refuse(v, No::Inner, at);

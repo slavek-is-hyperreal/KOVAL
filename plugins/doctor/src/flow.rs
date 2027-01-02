@@ -654,16 +654,12 @@ impl<'a, W: World> Flow<'a, W> {
                     }
                 }
                 if falls && last {
-                    // The end of the function: after a call it does not
-                    // return; otherwise code runs into what follows.
-                    let after_call = matches!(
-                        x.flow_control(),
-                        FlowControl::Call | FlowControl::IndirectCall
-                    );
-                    if !after_call {
+                    // The end of the function: code runs into what follows,
+                    // also behind a call that is not known never to return.
+                    if !matches!(x.flow_control(), FlowControl::Call | FlowControl::IndirectCall) {
                         out.out.insert((ip, n), s.p);
-                        self.tail(n, s.clone(), &mut exit);
                     }
+                    self.tail(n, s.clone(), &mut exit);
                     break;
                 }
                 if !falls {

@@ -109,7 +109,9 @@ impl Solver<'_> {
         }
         solve(&mut entry, &incoming);
         // The bytes of the whole file, only for what would count.
-        let tests = |u: &usize| self.results.get(u).is_some_and(|o| o.segments.values().any(|s| cpu::features(s.1) != 0));
+        let tests = |u: &usize| self.results.get(u).is_some_and(|o| {
+            o.segments.values().map(|s| s.1).chain(o.out.values().copied()).any(|p| cpu::features(p) != 0)
+        });
         let used: BTreeSet<usize> = entry
             .iter()
             .filter(|(u, p)| **p != 0 || tests(u))

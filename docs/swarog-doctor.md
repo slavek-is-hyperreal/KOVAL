@@ -453,21 +453,9 @@ What the analysis does not see, or assumes:
   an Intel CPU answers for a missing leaf with the data of its last one.
 - Compiled code that follows the System V calling convention and does not
   write outside its objects. 
-- What the second proof assumes about addresses ("Where an address comes from"),
-  with one difference: a word of a relative jump table that is followed is not
-  asked for what it would make with the address of another table.
-- Small numbers in writable data are not taken for distances to a flag beside
-  them.
-- An address in a register that is no argument is followed through three
-  functions that leave it there; what a function returns is in the registers of
-  the convention.
+- What the second proof assumes about addresses ("Where an address comes from").
 - Functions of the C and C++ run time with reserved names (`exit`, `abort`,
-  `__stack_chk_fail`, ...) do not return; one whose code ends with a call to
-  another module does not either, because the compiler left nothing behind the
-  call. Assembly that runs on there is not seen by its callers.
-- The run-time libraries' own objects (`__cpu_model`, the cache of Rust's
-  `std_detect`) are written by their initialiser alone, whoever holds their
-  address. Without symbols they are recognised by their layout.
+  `__stack_chk_fail`, ...) do not return.
 - Indirect branches to the middle of an instruction, self-modifying code and
   code made at run time (JIT, packers that keep their section headers) are not
   seen. An instruction the decoder does not know (newer than its tables)
