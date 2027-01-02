@@ -1,8 +1,9 @@
-// link: pie fixed
+// link: pie
 // An address returned in a vector register.
 #include "ways.h"
 static int other;
-NI __m128i get(int *a) { a[2] += have; return _mm_cvtsi64_si128((long)PICK(base, avx2)); }
+CODE(get, "cmpl $0,have(%rip)\nlea " PICK("base", "avx2") "(%rip),%rcx\nmovq %rcx,%xmm0\nret");
+__m128i get(int *a);
 KEEP void pass(int *a) {
   a[0] += have;
   ((fn *)_mm_cvtsi128_si64(get(a)))(a);

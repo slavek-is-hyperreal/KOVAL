@@ -664,7 +664,7 @@ impl<'a, W: World> Flow<'a, W> {
                     // and the code behind works for others that call it: from
                     // here that code could not return.
                     let call = matches!(x.flow_control(), FlowControl::Call | FlowControl::IndirectCall);
-                    let moved = matches!(s.r[RSP], V::Frame { base, off } if base != 0 || off != 0);
+                    let moved = matches!(s.r[RSP], V::Frame { .. }) && starts.iter().all(|e| e.1.r[RSP] != s.r[RSP]);
                     if !call {
                         out.out.insert((ip, n), s.p);
                     }
