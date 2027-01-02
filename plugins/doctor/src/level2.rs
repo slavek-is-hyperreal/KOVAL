@@ -20,7 +20,7 @@ use crate::analyze::{demangle, Func};
 use crate::cpu::{self, Facts, IMPOSSIBLE};
 use crate::elf::Elf;
 use crate::flow::{
-    conventional, reads_at, reads_return_address, takes_at, unsaved, written, Events, Flow, Memory, Outcome, Region, Unit, World,
+    conventional, keeps_its_frame, reads_at, reads_return_address, takes_at, unsaved, written, Events, Flow, Memory, Outcome, Region, Unit, World,
 };
 use crate::image::{noreturn_name, twice_name, Image};
 use crate::value::{Loss, V};
@@ -386,6 +386,8 @@ struct File<'a> {
     /// Addresses that the code takes or finds in the data, sorted, and those
     /// that it computes from them.
     named: Vec<u64>,
+    /// Starts of functions that are called, or whose address is taken.
+    called: BTreeSet<u64>,
     derived: RefCell<BTreeSet<u64>>,
     changes: RefCell<HashMap<u64, (u16, u16)>>,
     /// The `lea`s of `(de)register_tm_clones`.
@@ -573,6 +575,9 @@ impl World for File<'_> {
         let r = (general, vector);
         self.changes.borrow_mut().insert(a, r);
         r
+    }
+    fn for_others(&self, a: u64) -> bool {
+        behind(self.elf, self.bytes, self.fs, a).is_none_or(|f| self.called.contains(&f))
     }
     fn named(&self, a: u64) -> bool {
         self.named.binary_search(&a).is_ok() || self.derived.borrow().contains(&a)
@@ -967,6 +972,9 @@ impl<'a> Solver<'a> {
         {
             outs.entry(r.from as usize).or_default().push(r.to);
         }
+        let called = code.iter().filter(|r| r.kind != Use::Jump).map(|r| r.to);
+        let called: BTreeSet<u64> = called.chain(pointed.iter().copied()).collect();
+        let others = |a: u64| behind(e, b, fs, a).is_none_or(|f| called.contains(&f));
         let mut noreturn: BTreeSet<u64> = BTreeSet::new();
         loop {
             let n = noreturn.len();
@@ -978,7 +986,7 @@ impl<'a> Solver<'a> {
                 let stops =
                     |t: &u64| noreturn.contains(t) || image.import(*t).is_some_and(noreturn_name);
                 let jumps = outs.get(&i).map_or(&[][..], |v| v);
-                if jumps.iter().all(stops) && ends_for_good(e, b, f, &stops) {
+                if jumps.iter().all(stops) && ends_for_good(e, b, f, &stops, &others) {
                     noreturn.insert(f.start);
                 }
             }
@@ -1030,6 +1038,7 @@ impl<'a> Solver<'a> {
                 broken: RefCell::new(HashMap::new()),
                 takes: RefCell::new(HashMap::new()),
                 named,
+                called,
                 derived: RefCell::new(BTreeSet::new()),
                 changes: RefCell::new(HashMap::new()),
                 tm_ips: BTreeSet::new(),
@@ -2159,6 +2168,21 @@ impl Context<'_, '_> {
     }
 }
 
+/// The function into which code at `a` runs, over padding; `None` when it comes
+/// to a trap or to no code.
+fn behind(e: &Elf, b: &[u8], fs: &[Func], a: u64) -> Option<u64> {
+    let code = e.vaddr_to_off(a).and_then(|o| b.get(o..b.len().min(o + 256)))?;
+    for x in Decoder::with_ip(64, code, a, DecoderOptions::NONE).iter() {
+        if x.mnemonic() == Mnemonic::Int3 {
+            return None;
+        }
+        if func_at(fs, x.ip()).is_some() || x.mnemonic() != Mnemonic::Nop {
+            return Some(x.ip());
+        }
+    }
+    None
+}
+
 /// From the comparison on, and with its result alone, the code comes to a jump
 /// that is taken when both sides are the same, and returns there.
 fn skips(x: &[Instruction], from: u64) -> bool {
@@ -2179,8 +2203,16 @@ fn skips(x: &[Instruction], from: u64) -> bool {
 
 /// The last instruction of a function without returns and unknown jumps is a
 /// trap, an endless loop, or a call to a function that does not return.
-/// `stops`: a call there is known not to return.
-fn ends_for_good(e: &Elf, b: &[u8], f: &Func, stops: &dyn Fn(&u64) -> bool) -> bool {
+/// `stops`: a call there is known not to return. `others`: as in
+/// `World::for_others`; with room on the stack that it never gives back, the
+/// function cannot return through the code behind it.
+fn ends_for_good(
+    e: &Elf,
+    b: &[u8],
+    f: &Func,
+    stops: &dyn Fn(&u64) -> bool,
+    others: &dyn Fn(u64) -> bool,
+) -> bool {
     let Some(o) = e.vaddr_to_off(f.start) else {
         return false;
     };
@@ -2188,7 +2220,8 @@ fn ends_for_good(e: &Elf, b: &[u8], f: &Func, stops: &dyn Fn(&u64) -> bool) -> b
         return false;
     };
     let mut last = None;
-    for x in Decoder::with_ip(64, code, f.start, DecoderOptions::NONE).iter() {
+    let code: Vec<Instruction> = Decoder::with_ip(64, code, f.start, DecoderOptions::NONE).iter().collect();
+    for x in code.iter().copied() {
         if x.is_invalid() {
             return false;
         }
@@ -2196,10 +2229,13 @@ fn ends_for_good(e: &Elf, b: &[u8], f: &Func, stops: &dyn Fn(&u64) -> bool) -> b
             last = Some(x);
         }
     }
+    let stuck = |x: &Instruction| x.next_ip() >= f.end && keeps_its_frame(&code) && others(f.end);
     last.is_some_and(|x| match x.flow_control() {
         FlowControl::Exception | FlowControl::UnconditionalBranch => true,
-        FlowControl::Call => stops(&x.near_branch_target()),
-        FlowControl::IndirectCall => x.is_ip_rel_memory_operand() && stops(&x.ip_rel_memory_address()),
+        FlowControl::Call => stops(&x.near_branch_target()) || stuck(&x),
+        FlowControl::IndirectCall => {
+            x.is_ip_rel_memory_operand() && stops(&x.ip_rel_memory_address()) || stuck(&x)
+        }
         _ => false,
     })
 }

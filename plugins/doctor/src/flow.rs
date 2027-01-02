@@ -76,6 +76,9 @@ pub trait World {
     /// May return a second time, after more of the caller has run (`setjmp`,
     /// `vfork`).
     fn twice(&self, a: u64) -> bool;
+    /// What runs on here, over padding, comes to a trap, to no code, or into a
+    /// function that others call.
+    fn for_others(&self, a: u64) -> bool;
     /// Code takes this address, or data holds it, or `derive` was told of it.
     /// Any other number is no address, whatever it looks like.
     fn named(&self, a: u64) -> bool;
@@ -656,10 +659,18 @@ impl<'a, W: World> Flow<'a, W> {
                 if falls && last {
                     // The end of the function: code runs into what follows,
                     // also behind a call that is not known never to return.
-                    if !matches!(x.flow_control(), FlowControl::Call | FlowControl::IndirectCall) {
+                    // Most often the compiler knew that it does not. It is so
+                    // when the stack pointer is not where it was at the entry
+                    // and the code behind works for others that call it: from
+                    // here that code could not return.
+                    let call = matches!(x.flow_control(), FlowControl::Call | FlowControl::IndirectCall);
+                    let moved = matches!(s.r[RSP], V::Frame { base, off } if base != 0 || off != 0);
+                    if !call {
                         out.out.insert((ip, n), s.p);
                     }
-                    self.tail(n, s.clone(), &mut exit);
+                    if !(call && moved && self.world.for_others(n)) {
+                        self.tail(n, s.clone(), &mut exit);
+                    }
                     break;
                 }
                 if !falls {
@@ -2615,6 +2626,16 @@ pub fn reads_return_address(u: &Unit, start: u64) -> bool {
     false
 }
 
+/// The function takes room on the stack and never gives it back.
+pub fn keeps_its_frame(code: &[Instruction]) -> bool {
+    let stack = |x: &Instruction| x.op0_kind() == OpKind::Register && x.op0_register() == Register::RSP;
+    let takes = |x: &Instruction| x.mnemonic() == M::Push || x.mnemonic() == M::Sub && stack(x);
+    let gives = |x: &Instruction| {
+        matches!(x.mnemonic(), M::Pop | M::Leave) || matches!(x.mnemonic(), M::Add | M::Lea | M::Mov) && stack(x)
+    };
+    code.iter().any(takes) && !code.iter().any(gives)
+}
+
 /// Callee-saved registers a function writes and never stores first.
 pub fn unsaved(u: &Unit) -> u16 {
     let keeps = CALL_KEEPS.iter().fold(0u16, |m, r| m | 1 << r);
@@ -2681,6 +2702,9 @@ mod tests {
         }
         fn takes(&self, _: u64) -> u16 {
             0
+        }
+        fn for_others(&self, _: u64) -> bool {
+            false
         }
         fn named(&self, _: u64) -> bool {
             true
