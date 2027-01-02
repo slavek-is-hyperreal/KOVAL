@@ -147,10 +147,12 @@ mutate origin-word-beside $O 'if !other && !self.called_as_it_stands(w.at, w.to)
 mutate origin-pad-base $O '*enc == 0xff || enc & 0x70 == 0' '*enc == 0xff || *enc != 0'
 mutate origin-flag-word $O 'if e.etype == 2 && of(u64::from(v)).is_some() && !(code && noted(u64::from(v))) {' 'if e.etype == 2 && at == 0 {'
 mutate origin-flag-operand $O 'if of(to).is_some() && !seen && !noted(to) {' 'if of(to).is_some() && !seen && !noted(to) && at == 0 {'
-mutate origin-flag-setter $O $'                if no.inside {\n' $'                if no.inside && u == usize::MAX {\n'
-mutate origin-kinds-apart analyze.rs '.entry((s.mnemonic, s.key, state, code, second))' '.entry((s.mnemonic, s.key, state, code, false))'
+# A setter that is entered behind its test: the first proof drops the flag
+# before the second one asks (ways-setters, ways-inside).
+# The flag in the key of a group matters only when the second proof counts:
+# then the_kinds_are_counted_apart needs it.
 mutate origin-not-counted level2.rs 'Ok(v) if counts(ORIGIN) =>' 'Ok(v) if !counts(ORIGIN) =>'
-mutate origin-own-table $O $'o.fail.is_some() || o.tables.contains(&to)' 'o.fail.is_some() || o.tables.len() < 99999'
+mutate ways-own-table $O $'o.fail.is_some() || o.tables.contains(&to)' 'o.fail.is_some() || o.tables.len() < 99999'
 # The first proof: every way in, every write of a flag, every address that
 # leaves what the analysis models.
 N=level2/entries.rs
