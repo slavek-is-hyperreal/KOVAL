@@ -416,6 +416,7 @@ mod tests {
         assert!(value_of(&asm) == "-Denable_asm=false");
         s["items"] = json!([asm]);
         s["request"] = json!({"meson_args": ["-Denable_asm=false"]});
+        s["tables"] = json!({"c": {"meson_args": ["-Denable_asm=false"]}});
         let all = block(&s, "j1").unwrap();
         assert!(all.iter().any(|(_, l)| l.contains("which SWARog cannot change")) && toml(&s) == ["[c]", "meson_args = [\"-Denable_asm=false\"]"], "{all:?}");
     }
