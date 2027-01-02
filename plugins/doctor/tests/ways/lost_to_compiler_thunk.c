@@ -3,4 +3,9 @@
 // flags: -fcf-protection=none -mindirect-branch=thunk
 // Calls through the compiler's thunks against speculation.
 #include "ways.h"
-void way(int *a, int on) { if (have) a[0]++; fn *f = on ? PICK(base, avx2) : base; f(a); }
+KEEP void pass(int *a) {
+  a[0] += have;
+  fn *f = PICK(base, avx2); f(a);
+  a[1]++;
+}
+void way(int *a, int on) { if (on) pass(a); }
