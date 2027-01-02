@@ -152,7 +152,7 @@ mutate origin-own-table $O $'o.fail.is_some() || o.tables.contains(&to)' 'o.fail
 # The first proof: every way in, every write of a flag, every address that
 # leaves what the analysis models.
 N=level2/entries.rs
-mutate ways-refused $N 'self.open(u, &taken).or_else(|| no.map(|r| self.refusal(&r)))' 'self.open(u, &taken).or_else(|| no.filter(|r| r.at == 0).map(|r| self.refusal(&r)))'
+mutate ways-refused $N 'if let Some(no) = no {' 'if let Some(no) = no.filter(|_| u == usize::MAX) {'
 mutate ways-edges $N 'matches!(e.way, Way::Runs | Way::Pad)' 'matches!(e.way, Way::Pad)'
 mutate ways-pads $N 'matches!(e.way, Way::Runs | Way::Pad)' 'matches!(e.way, Way::Runs)'
 mutate ways-hidden $N 'self.hidden(&used, words, computed, &mut refused, false)?;' ''
