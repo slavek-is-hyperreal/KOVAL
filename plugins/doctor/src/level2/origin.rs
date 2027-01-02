@@ -29,6 +29,7 @@ const MAX_PAIRS: u64 = 2_000_000_000;
 const MAX_STEPS: u64 = 50_000_000;
 /// How far outside a function an address still counts as its own (`f - 8`).
 const NEAR: u64 = 64;
+const SHF_WRITE: u64 = 1;
 
 /// What the sweep notes for this proof, beside what `Collector` keeps.
 #[derive(Default)]
@@ -42,7 +43,7 @@ pub(super) struct Seen {
     /// instruction there, its function).
     runs: Vec<(u64, Instruction, u32)>,
     /// A call to the instruction behind it: code that asks where it is.
-    here: Option<u64>,
+    pub(super) here: Option<u64>,
 }
 
 impl Seen {
@@ -353,41 +354,45 @@ fn operand(before: &[u8]) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Way {
+pub(super) enum Way {
     Direct,
     Named,
+    /// The code before it runs into it.
+    Runs,
+    /// An exception handler that stands in another unit than the throw.
+    Pad,
 }
 
 /// A way into a unit: what is proven there is what its source unit has at its
 /// entry, and what `facts` adds.
 #[derive(Debug, Clone, Copy)]
-struct Edge {
-    from: usize,
-    ip: u64,
-    facts: Facts,
-    way: Way,
+pub(super) struct Edge {
+    pub(super) from: usize,
+    pub(super) ip: u64,
+    pub(super) facts: Facts,
+    pub(super) way: Way,
 }
 
 /// Why nothing holds at the entry of a unit.
 #[derive(Debug, Clone, Copy)]
-struct Refusal {
-    why: No,
-    function: usize,
-    at: u64,
+pub(super) struct Refusal {
+    pub(super) why: No,
+    pub(super) function: usize,
+    pub(super) at: u64,
     /// It may be entered behind its start too: a test of its own may be
     /// skipped, so nothing that it proves itself counts either.
-    inside: bool,
+    pub(super) inside: bool,
 }
 
 /// The first refusal stands, but one that lets in behind the start wins.
-fn keep(old: &mut Option<Refusal>, new: Refusal) {
+pub(super) fn keep(old: &mut Option<Refusal>, new: Refusal) {
     if old.is_none_or(|o| new.inside && !o.inside) {
         *old = Some(new);
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum No {
+pub(super) enum No {
     Data,
     Outside,
     UnknownCode,
@@ -397,7 +402,7 @@ enum No {
 
 /// Why nothing can be said about the whole file.
 #[derive(Debug, Clone, Copy)]
-enum Incomplete {
+pub(super) enum Incomplete {
     Undecoded,
     Relocation,
     Unwind,
@@ -408,23 +413,23 @@ enum Incomplete {
 
 /// Addresses that the file holds outside of instructions.
 #[derive(Clone, Copy)]
-struct Word {
+pub(super) struct Word {
     to: u64,
     at: u64,
 }
 
 /// What the tables for exceptions say.
 #[derive(Default)]
-struct Unwound {
+pub(super) struct Unwound {
     /// (landing pad, the start of the function whose calls lead there).
-    pads: Vec<(u64, u64)>,
+    pub(super) pads: Vec<(u64, u64)>,
     /// Personality routines.
-    entered: Vec<u64>,
+    pub(super) entered: Vec<u64>,
 }
 
 /// What code computes from addresses in code.
 #[derive(Default)]
-struct Computed {
+pub(super) struct Computed {
     /// Results that are addresses in code: (address, where).
     results: Vec<(u64, u64)>,
     /// Results that are addresses in data: named there, if not as an operand.
@@ -436,6 +441,16 @@ struct Computed {
     /// function that could give any function, and the file is refused; with one
     /// of the same function it is a jump there, or an offset in the file.
     bases: BTreeSet<u64>,
+    /// Where code computes with the address of another function, and the
+    /// result is not known.
+    pub(super) lost: Option<u64>,
+}
+
+/// What the file holds, whatever the flow analysis finds in it. Asked once.
+pub(super) struct Holds {
+    pub(super) words: Result<Vec<Word>, Incomplete>,
+    pub(super) unwound: Result<Unwound, Incomplete>,
+    pub(super) computed: Result<Computed, Incomplete>,
 }
 
 struct Graph {
@@ -477,20 +492,23 @@ impl Solver<'_> {
         if unread {
             return Err(Incomplete::Undecoded);
         }
-        let words = self.words()?;
-        let unwound = self.unwinding()?;
-        if let Some(at) = self.seen.here {
+        let holds = self.holds();
+        let words = holds.words.as_ref().map_err(|e| *e)?;
+        let unwound = holds.unwound.as_ref().map_err(|e| *e)?;
+        let computed = holds.computed.as_ref().map_err(|e| *e)?;
+        if let Some(at) = self.seen.here.or(computed.lost) {
             return Err(Incomplete::Computed(at));
         }
-        let computed = self.computed(&words)?;
-        self.flags_are_private(&words, &computed)?;
+        if let Some((_, at)) = self.flags_open(words, computed).first() {
+            return Err(Incomplete::Flag(*at));
+        }
         let outside = self.outside(&unwound.entered);
         let mut todo: Vec<usize> = wanted.iter().copied().collect();
         while let Some(u) = todo.pop() {
             if g.edges.contains_key(&u) {
                 continue;
             }
-            let (edges, no) = self.ways(u, &words, &unwound.pads, &computed, &outside);
+            let (edges, no) = self.ways(u, words, &unwound.pads, computed, &outside);
             todo.extend(edges.iter().map(|e| e.from));
             g.edges.insert(u, edges);
             if let Some(no) = no {
@@ -510,14 +528,14 @@ impl Solver<'_> {
         // Every test of a flag is worth what the code that sets it is worth.
         let setters: BTreeSet<usize> = self.setters();
         for &u in &setters {
-            if let (_, Some(no)) = self.ways(u, &words, &unwound.pads, &computed, &outside) {
+            if let (_, Some(no)) = self.ways(u, words, &unwound.pads, computed, &outside) {
                 if no.inside {
                     return Err(Incomplete::Flag(no.at));
                 }
             }
         }
         used.extend(&setters);
-        self.hidden(&used, &words, &computed, g)?;
+        self.hidden(&used, words, computed, &mut g.refused, true)?;
         if let Some(no) = setters.iter().filter_map(|u| g.refused.get(u)).find(|no| no.inside) {
             return Err(Incomplete::Flag(no.at));
         }
@@ -526,17 +544,19 @@ impl Solver<'_> {
     }
 
     /// Units that store to a flag that is followed.
-    fn setters(&self) -> BTreeSet<usize> {
+    pub(super) fn setters(&self) -> BTreeSet<usize> {
         let stores = |e: &Events| e.stores.iter().any(|(a, n, _, _)| self.mem.overlapping(*a, *n as u64).next().is_some());
         self.events.iter().filter(|(_, e)| stores(e)).map(|(u, _)| *u).collect()
     }
 
     /// The first proof follows a flag when nothing else can write it. Here the
-    /// file is asked once more: no other module finds its name, no word holds
+    /// file is asked once more: no word holds
     /// its address, wherever it stands (but a slot of the GOT that is only
     /// loaded: the flow analysis follows what comes out), and no hidden
     /// instruction has it as its operand.
-    fn flags_are_private(&self, words: &[Word], computed: &Computed) -> Result<(), Incomplete> {
+    ///
+    /// The flags that fail: (start of the object, what could write it).
+    pub(super) fn flags_open(&self, words: &[Word], computed: &Computed) -> Vec<(u64, u64)> {
         let f = &self.file;
         let e = f.elf;
         let mut flags: Vec<(u64, u64)> = self.cells.values().map(|(_, o)| (o.lo, o.hi)).collect();
@@ -550,48 +570,113 @@ impl Solver<'_> {
             }
             v
         });
+        let mut open: BTreeMap<u64, u64> = BTreeMap::new();
         let (Some(first), Some(last)) = (flags.first().map(|x| x.0), flags.last().map(|x| x.1)) else {
-            return Ok(());
+            return Vec::new();
         };
         let of = |a: u64| (a >= first && a < last).then(|| flags[flags.partition_point(|x| x.0 <= a) - 1]).filter(|x| a < x.1);
-        for s in e.dynsym.iter().filter(|s| s.exported() && s.value != 0 && !s.name.starts_with("__cpu_")) {
-            if flags.iter().any(|(lo, hi)| s.value < *hi && s.value.saturating_add(s.size.max(1)) > *lo) {
-                return Err(Incomplete::Flag(s.value));
-            }
-        }
         for (lo, hi) in &flags {
             let a = words.partition_point(|w| w.to < *lo);
             for w in words[a..].iter().take_while(|w| w.to < *hi) {
-                if !(self.in_got(w.at) && self.plain_slot(w.at, words, computed)) {
-                    return Err(Incomplete::Flag(w.at));
+                // One that points to itself says nothing (`__dso_handle`).
+                if w.at != w.to && !(self.in_got(w.at) && self.plain_slot(w.at, words, computed)) {
+                    open.entry(*lo).or_insert(w.at);
                 }
             }
         }
+        // What an offset can be added to: its own place, the start of the file,
+        // and the GOT, from which code for large files counts in 64 bits.
+        let got = e.sections.iter().filter(|s| s.name.starts_with(".got")).map(|s| s.addr);
+        let got: Vec<u64> = got.filter(|a| self.named(*a)).collect();
+        let bases = self.file_start();
+        let takes = [&self.seen.named[..], &self.data[..]].into_iter().flatten().filter(|r| r.kind == Use::Take).map(|r| r.to);
+        let mut tables: Vec<u64> = takes.chain(computed.named.iter().copied()).collect();
+        tables.sort_unstable();
         for (s, d) in self.contents() {
             let code = s.flags & elf::SHF_EXECINSTR != 0;
             for (i, w) in d.windows(4).enumerate() {
                 let (v, at) = (u32::from_le_bytes([w[0], w[1], w[2], w[3]]), s.addr + i as u64);
+                let far = v as i32 as i64 as u64;
                 // Noted as an operand of an instruction that the analysis saw.
                 let noted = |to: u64| range(&self.data, to, to + 1).iter().any(|r| r.ip < at && at < r.ip + 15);
+                let mut found = |a: u64| {
+                    if let Some((lo, _)) = of(a) {
+                        open.entry(lo).or_insert(at);
+                    }
+                };
                 if e.etype == 2 && of(u64::from(v)).is_some() && !(code && noted(u64::from(v))) {
-                    return Err(Incomplete::Flag(at));
+                    found(u64::from(v));
+                }
+                for base in &bases {
+                    found(base.wrapping_add(far));
+                }
+                // `movabs $flag@GOTOFF, r`
+                let wide = code && i > 1 && matches!(d[i - 2..i], [0x48 | 0x49, 0xb8..=0xbf]);
+                if wide && d.get(i + 4..i + 8) == Some(&far.to_le_bytes()[4..]) {
+                    got.iter().for_each(|base| found(base.wrapping_add(far)));
+                }
+                // Only in data that nobody writes, also not the loader: elsewhere
+                // small numbers stand beside flags.
+                let fixed = s.flags & (elf::SHF_EXECINSTR | SHF_WRITE) == 0;
+                if fixed && v != 0 && at & 3 == 0 && !self.own_offset(at, far) {
+                    found(at.wrapping_add(far));
+                    // From the start of its table: the next address below it
+                    // that code names. (Every address near it would make a
+                    // flag by chance in any large file.)
+                    let k = tables.partition_point(|t| *t <= at);
+                    if let Some(t) = k.checked_sub(1).map(|k| tables[k]).filter(|t| at - t <= TABLE) {
+                        found(t.wrapping_add(far));
+                    }
                 }
                 if code && i > 0 && d[i - 1] & 0xc7 == 0x05 {
                     // An immediate of up to 4 bytes can stand behind it.
-                    let end = |more: u64| at.wrapping_add(4 + more).wrapping_add(v as i32 as i64 as u64);
+                    let end = |more: u64| at.wrapping_add(4 + more).wrapping_add(far);
+                    if [0, 1, 2, 4].iter().all(|m| of(end(*m)).is_none()) {
+                        continue;
+                    }
                     // With another length the same bytes are another operand,
                     // but only for the opcodes that have such a form.
                     let seen = !several_lengths(&d[..i - 1]) && [0, 1, 2, 4].iter().any(|m| noted(end(*m)));
                     for more in [0, 1, 2, 4] {
                         let to = end(more);
                         if of(to).is_some() && !seen && !noted(to) {
-                            return Err(Incomplete::Flag(at));
+                            found(to);
                         }
                     }
                 }
             }
         }
-        Ok(())
+        open.into_iter().collect()
+    }
+
+    /// Code takes this address in data.
+    fn named(&self, a: u64) -> bool {
+        [&self.seen.named[..], &self.data[..]].iter().any(|v| range(v, a, a + 1).iter().any(|r| r.kind == Use::Take))
+    }
+
+    /// The addresses in the headers of the file that code takes.
+    fn file_start(&self) -> Vec<u64> {
+        let e = self.file.elf;
+        let image = e.segments.iter().filter(|s| s.typ == elf::PT_LOAD).map(|s| s.vaddr).min().unwrap_or(0);
+        let headers = e.headers.iter().map(|h| h.1).max().unwrap_or(0);
+        let mut v: Vec<u64> = range(&self.seen.named, image, image.saturating_add(headers))
+            .iter()
+            .filter(|r| r.kind == Use::Take)
+            .map(|r| r.to)
+            .collect();
+        v.dedup();
+        v
+    }
+
+    /// What the file holds.
+    pub(super) fn holds(&self) -> Rc<Holds> {
+        self.holds
+            .get_or_init(|| {
+                let words = self.words();
+                let computed = words.as_ref().map_err(|e| *e).and_then(|w| self.computed(w));
+                Rc::new(Holds { words, unwound: self.unwinding(), computed })
+            })
+            .clone()
     }
 
     /// The facts the flow analysis has at an instruction; nothing where it
@@ -605,7 +690,7 @@ impl Solver<'_> {
 
     /// Every way into a unit that is an instruction, and the first reason why
     /// there may be others.
-    fn ways(
+    pub(super) fn ways(
         &self,
         u: usize,
         words: &[Word],
@@ -635,6 +720,9 @@ impl Solver<'_> {
                     if r.kind == Use::Take && !other {
                         refuse(No::Hidden, r.to, r.ip);
                     }
+                    continue;
+                }
+                if r.to != lo && f.image.import(r.to).is_some() {
                     continue;
                 }
                 let Some(g) = self.unit_of_ref(r) else {
@@ -680,7 +768,7 @@ impl Solver<'_> {
                         if !f.entered[m] {
                             refuse(No::Inner, lo, from.ip());
                         } else if g != u {
-                            edges.push(Edge { from: g, ip: from.ip(), facts: self.facts_at(g, from.ip()), way: Way::Direct });
+                            edges.push(Edge { from: g, ip: from.ip(), facts: self.facts_at(g, from.ip()), way: Way::Runs });
                         }
                     }
                 }
@@ -690,7 +778,7 @@ impl Solver<'_> {
             for (pad, owner) in pads[a..].iter().take_while(|p| p.0 < hi) {
                 match f.func_at(*owner).map(|o| f.unit_of[o]) {
                     Some(g) if g == u => {}
-                    Some(g) => edges.push(Edge { from: g, ip: *pad, facts: 0, way: Way::Direct }),
+                    Some(g) => edges.push(Edge { from: g, ip: *pad, facts: 0, way: Way::Pad }),
                     None => refuse(No::UnknownCode, *pad, *pad),
                 }
             }
@@ -705,7 +793,7 @@ impl Solver<'_> {
                     }
                     continue;
                 }
-                let fine = if self.in_got(w.at) { self.plain_slot(w.at, words, computed) } else { w.to != lo && self.own_table(w.at, u, computed) };
+                let fine = if self.in_got(w.at) { self.plain_slot(w.at, words, computed) } else { w.to != lo && self.own_table(w.at, u, computed) && self.leads(u, w.to) };
                 if !fine {
                     refuse(No::Data, w.to, w.at);
                 }
@@ -780,6 +868,34 @@ impl Solver<'_> {
             && [&self.seen.named[..], &self.data[..]]
                 .iter()
                 .all(|v| range(v, base, base + 1).iter().all(|r| self.unit_of_ref(r) == Some(u)))
+    }
+
+    /// The 32-bit word belongs to a relative jump table: the next address below
+    /// it that code names, with the word added, is an instruction of the only
+    /// unit that names it, which has such a jump, and where the analysis got
+    /// through the jump it came there.
+    fn own_offset(&self, at: u64, v: u64) -> bool {
+        let named = &self.seen.named;
+        let Some(base) = named.partition_point(|r| r.to <= at).checked_sub(1).map(|i| named[i].to) else {
+            return false;
+        };
+        let to = base.wrapping_add(v);
+        let Some(u) = self.file.func_at(to).map(|f| self.file.unit_of[f]) else {
+            return false;
+        };
+        at - base <= TABLE
+            && range(named, base, base + 1).iter().all(|r| r.kind == Use::Take && self.unit_of_ref(r) == Some(u))
+            && self.leads(u, to)
+            && {
+                let unit = self.file.unit(u);
+                unit.index(to).is_some() && unit.code.iter().any(|x| x.flow_control() == FlowControl::IndirectBranch)
+            }
+    }
+
+    /// The flow analysis went through a jump table of the unit to this place.
+    /// Where it did not get, no test counts that a way in could skip.
+    fn leads(&self, u: usize, to: u64) -> bool {
+        self.results.get(&u).is_none_or(|o| o.fail.is_some() || o.tables.contains(&to))
     }
 
     /// Every word that holds an address in the file, by that address.
@@ -870,7 +986,7 @@ impl Solver<'_> {
 
     /// Where others come in: names that other modules can look up, whatever
     /// their type, and what the loader and the unwinder call.
-    fn outside(&self, entered: &[u64]) -> BTreeSet<u64> {
+    pub(super) fn outside(&self, entered: &[u64]) -> BTreeSet<u64> {
         let e = self.file.elf;
         e.dynsym
             .iter()
@@ -972,7 +1088,7 @@ impl Solver<'_> {
                 }
                 if result.unknown {
                     if foreign {
-                        return Err(Incomplete::Computed(x.ip()));
+                        c.lost.get_or_insert(x.ip());
                     }
                     c.bases.extend(result.from.into_iter().chain([r.to]));
                 }
@@ -995,13 +1111,17 @@ impl Solver<'_> {
     }
 
     /// Looks through the bytes of the file for what could make an address in
-    /// one of the units `used` and is no instruction known to do so.
-    fn hidden(
+    /// one of the units `used` and is no instruction known to do so. `strict`:
+    /// an entry of a relative jump table that is followed is also asked for
+    /// what it makes with the address of another table. By chance that is very
+    /// often a function, and no linker lets one word mean two things.
+    pub(super) fn hidden(
         &self,
         used: &BTreeSet<usize>,
         words: &[Word],
         computed: &Computed,
-        g: &mut Graph,
+        refused: &mut HashMap<usize, Refusal>,
+        strict: bool,
     ) -> Result<(), Incomplete> {
         let f = &self.file;
         let e = f.elf;
@@ -1014,9 +1134,9 @@ impl Solver<'_> {
             if let Some(m) = f.func_at(to) {
                 let inside = to != f.fs[m].start || !f.entered[m];
                 let no = Refusal { why, function: m, at, inside };
-                let mut old = g.refused.remove(&f.unit_of[m]);
+                let mut old = refused.remove(&f.unit_of[m]);
                 keep(&mut old, no);
-                g.refused.extend(old.map(|r| (f.unit_of[m], r)));
+                refused.extend(old.map(|r| (f.unit_of[m], r)));
             }
         };
         let is = |a: u64| a >= first && a <= last && known.contains(&a);
@@ -1065,10 +1185,11 @@ impl Solver<'_> {
                 if fixed && is(v) && !(code && self.explained(v, at)) {
                     refuse(v, No::Hidden, at);
                 }
-                // A word of 8 bytes between the code: a way into the middle.
-                if fixed && code && d.get(i + 4..i + 8) == Some(&[0; 4]) && !self.explained(v, at) {
+                // A word of 8 bytes between the code, or not aligned in data: a
+                // way into the middle.
+                if fixed && (code || at & 3 != 0) && d.get(i + 4..i + 8) == Some(&[0; 4]) && !self.explained(v, at) {
                     if let Some(m) = f.func_at(v).filter(|m| f.fs[*m].start != v && used.contains(&f.unit_of[*m])) {
-                        if !self.own_table(at, f.unit_of[m], computed) {
+                        if !(self.own_table(at, f.unit_of[m], computed) && self.leads(f.unit_of[m], v)) {
                             refuse(v, No::Inner, at);
                         }
                     }
@@ -1098,6 +1219,9 @@ impl Solver<'_> {
                     refuse(high, No::Hidden, at);
                 }
                 if high < first || high.saturating_sub(TABLE) > last {
+                    continue;
+                }
+                if !strict && !code && self.own_offset(at, v) {
                     continue;
                 }
                 let k = starts.partition_point(|s| s.0 < high.saturating_sub(TABLE));
@@ -1133,7 +1257,7 @@ impl Solver<'_> {
                     }
                     let Some(m) = here.filter(|m| used.contains(&f.unit_of[*m])) else { continue };
                     let noted = || words[words.partition_point(|w| (w.to, w.at) < (to, at))..].first().is_some_and(|w| (w.to, w.at) == (to, at));
-                    if !self.own_table(at, f.unit_of[m], computed) && !noted() {
+                    if !(self.own_table(at, f.unit_of[m], computed) && self.leads(f.unit_of[m], to)) && !noted() {
                         refuse(to, No::Inner, at);
                     }
                 }
@@ -1284,7 +1408,7 @@ impl Origins {
                 code: "named_untested",
                 text: format!("the address of {name} is taken at {place} without a test of {missing}"),
             },
-            Way::Direct => Reason {
+            _ => Reason {
                 code: "called_untested",
                 text: format!("{name} is entered from {place} without a test of {missing}"),
             },
@@ -1293,7 +1417,7 @@ impl Origins {
 }
 
 impl No {
-    fn reason(self, function: &str, at: u64, f: &File) -> Reason {
+    pub(super) fn reason(self, function: &str, at: u64, f: &File) -> Reason {
         let (code, text) = match self {
             No::Data => ("address_in_data", format!("the address of {function} is stored in data at {at:#x}")),
             No::Outside => ("outside_entry", format!("other modules or the loader can enter {function}")),
@@ -1312,7 +1436,7 @@ impl No {
 }
 
 impl Incomplete {
-    fn reason(self) -> Reason {
+    pub(super) fn reason(self) -> Reason {
         let text = match self {
             Incomplete::Undecoded => "the program runs into bytes that do not decode, and they could take any address".into(),
             Incomplete::Relocation => "the loader writes addresses into this file in a way that is not read".into(),

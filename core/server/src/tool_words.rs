@@ -111,6 +111,7 @@ const KNOWN: &[&str] = &[
     known!("the code at {address} computes with the address of a function"),
     known!("what is at {address} could write a flag that holds CPU features, in a way that is not followed"),
     known!("this file is too large to look for every address in it"),
+    known!("a second proof would call it guarded, but it does not count yet"),
     known!("code outside every known function"),
     known!("this instruction starts inside another one: a branch leads into the middle of an instruction, or data is decoded as code"),
     known!("the analysis found no path to this code"),

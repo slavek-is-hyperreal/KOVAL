@@ -5,12 +5,14 @@ use crate::elf::{self, Elf};
 use crate::flow::Region;
 use crate::value::{mask, UNK, V};
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 
 const SHF_WRITE: u64 = 1;
 const SHF_TLS: u64 = 0x400;
 const SHT_RELR: u32 = 19;
 const R_X86_64_COPY: u32 = 5;
+const PT_GNU_RELRO: u32 = 0x6474_e552;
 
 enum Word {
     Address(u64),
@@ -33,9 +35,13 @@ pub struct Image<'a> {
     words: HashMap<u64, Word>,
     /// Filled from another module at start-up.
     copies: Vec<(u64, u64)>,
+    /// Sections (index into `spans`) taken for constant that the program's
+    /// own code stores to.
+    written: RefCell<BTreeSet<usize>>,
 }
 
-/// Functions of the C and C++ run time that never return.
+/// Functions of the C and C++ run time that never return. Only names that a
+/// program must not use for functions of its own.
 const NORETURN: &[&str] = &[
     "exit",
     "_exit",
@@ -49,10 +55,6 @@ const NORETURN: &[&str] = &[
     "__assert_fail",
     "__assert_perror_fail",
     "__assert",
-    "err",
-    "errx",
-    "verr",
-    "verrx",
     "longjmp",
     "siglongjmp",
     "__longjmp_chk",
@@ -71,8 +73,35 @@ pub fn noreturn_name(n: &str) -> bool {
     NORETURN.contains(&n) || n.starts_with("_ZSt") && n.contains("__throw_")
 }
 
+/// Functions that return a second time, after their caller has gone on.
+const TWICE: &[&str] = &[
+    "setjmp",
+    "_setjmp",
+    "__setjmp",
+    "sigsetjmp",
+    "__sigsetjmp",
+    "__sigsetjmp_chk",
+    "savectx",
+    "getcontext",
+    "swapcontext",
+    "vfork",
+    "__vfork",
+    "__libc_vfork",
+];
+
+pub fn twice_name(n: &str) -> bool {
+    TWICE.contains(&n)
+}
+
 impl<'a> Image<'a> {
     pub fn new(elf: &'a Elf, bytes: &'a [u8]) -> Image<'a> {
+        // What the loader makes read-only when it has written its addresses.
+        let relro: Vec<(u64, u64)> = elf
+            .segments
+            .iter()
+            .filter(|p| p.typ == PT_GNU_RELRO)
+            .map(|p| (p.vaddr, p.vaddr.saturating_add(p.filesz)))
+            .collect();
         let mut spans: Vec<Span> = elf
             .sections
             .iter()
@@ -81,12 +110,9 @@ impl<'a> Image<'a> {
                 s.flags & elf::SHF_ALLOC != 0 && s.flags & SHF_TLS == 0 && s.size > 0 && s.addr != 0
             })
             .map(|(i, s)| {
+                let end = s.addr.saturating_add(s.size as u64);
                 let relro = s.name.starts_with(".got")
-                    || s.name.starts_with(".data.rel.ro")
-                    || matches!(
-                        s.typ,
-                        elf::SHT_INIT_ARRAY | elf::SHT_FINI_ARRAY | elf::SHT_PREINIT_ARRAY | 6
-                    );
+                    || relro.iter().any(|(lo, hi)| *lo <= s.addr && end <= *hi);
                 let region = if s.flags & elf::SHF_EXECINSTR != 0 {
                     Region::Code
                 } else if s.flags & SHF_WRITE == 0 || relro {
@@ -137,6 +163,16 @@ impl<'a> Image<'a> {
             spans,
             words,
             copies,
+            written: Default::default(),
+        }
+    }
+
+    /// The program's code stores to this address, whatever its section says.
+    pub fn store_to(&self, a: u64) {
+        if let Some(i) = self.spans.partition_point(|s| s.lo <= a).checked_sub(1) {
+            if self.elf.sections[self.spans[i].section].flags & SHF_WRITE != 0 {
+                self.written.borrow_mut().insert(i);
+            }
         }
     }
 
@@ -162,6 +198,10 @@ impl<'a> Image<'a> {
     /// The value in the file (with relocations) of `size` <= 8 bytes.
     pub fn value(&self, a: u64, size: u32) -> V {
         let w = size * 8;
+        let span = self.spans.partition_point(|s| s.lo <= a).wrapping_sub(1);
+        if self.written.borrow().contains(&span) {
+            return V::unk(w);
+        }
         for o in a.saturating_sub(7)..a.saturating_add(size as u64) {
             if let Some(x) = self.words.get(&o) {
                 return match x {

@@ -2563,6 +2563,10 @@ msgid "this file is too large to look for every address in it"
 msgstr "ten plik jest za duży, żeby szukać w nim wszystkich adresów"
 
 #: core/server/src/tool_words.rs
+msgid "a second proof would call it guarded, but it does not count yet"
+msgstr "drugi dowód uznałby to za zabezpieczone, ale jeszcze się nie liczy"
+
+#: core/server/src/tool_words.rs
 msgid "code outside every known function"
 msgstr "kod poza wszystkimi znanymi funkcjami"
 
