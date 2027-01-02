@@ -8,7 +8,7 @@ use crate::cpu;
 use crate::elf::{self, Elf};
 use crate::image::Image;
 use crate::isa;
-use crate::level2::{self, FeatureFlag, Need, Reason, Verdict};
+use crate::level2::{self, FeatureFlag, Need, Origin, Reason, Verdict, ORIGIN};
 use crate::rules::{self, Class, Classification, Rule};
 use iced_x86::{EncodingKind, Instruction, Mnemonic, OpKind};
 use serde::Serialize;
@@ -50,10 +50,10 @@ pub fn demangle(n: &str) -> String {
 }
 
 /// Missing feature names, count and first addresses of one site group.
-type GroupAcc = (Vec<String>, u64, Vec<u64>, Option<Rc<Verdict>>, Option<Rc<Reason>>);
-/// Mnemonic, missing feature set, state, reason code (of a proof: whether it
-/// is the second one, so that the two are never counted together).
-type GroupKey = (String, String, GuardState, &'static str);
+type GroupAcc = (Vec<String>, u64, Vec<u64>, Option<Rc<Verdict>>, Option<Origin>);
+/// Mnemonic, missing feature set, state, reason code, and whether the second
+/// proof holds, so that its sites are never counted together with others.
+type GroupKey = (String, String, GuardState, &'static str, bool);
 /// Code, function, needed features, tested features.
 type FindingKey = (&'static str, Option<usize>, Vec<String>, Vec<String>);
 
@@ -85,7 +85,7 @@ pub struct GuardEvidence {
     /// `cpuid_branch`: every path to the instruction passes a
     /// successful test of the features it needs. `ifunc`: the same proof,
     /// through the implementation an ifunc resolver returns.
-    /// `address_origin`: the second proof, every place that an address of the
+    /// `address_origin`: the second proof (`origin_evidence`), every place that an address of the
     /// function can come from runs only after the test.
     pub kind: &'static str,
     /// `ifunc` only.
@@ -152,6 +152,9 @@ pub struct SiteGroup {
     /// Why the second proof (`address_origin`) says nothing either; `null`
     /// where it does not apply.
     pub origin_reason: Option<Reason>,
+    /// What the second proof shows for a group that is `unknown` all the same,
+    /// because that proof does not count yet (`level2::PROOFS`).
+    pub origin_evidence: Option<GuardEvidence>,
     /// First addresses (file virtual addresses).
     pub addresses: Vec<String>,
     /// Distinct DWARF locations of the listed addresses.
@@ -207,6 +210,8 @@ pub struct GuardCounts {
     pub guarded: u64,
     pub unguarded: u64,
     pub unknown: u64,
+    /// Those of `unknown` that the second proof would call guarded.
+    pub unknown_but_origin: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -644,7 +649,6 @@ pub fn analyze(
         let origin = origins.next().flatten();
         let verdict = Some(verdicts.next().flatten().unwrap_or_else(|| fallback.clone()));
         let (state, code) = match verdict.as_deref() {
-            Some(Verdict::Guarded { named: Some(_), .. }) => (GuardState::Guarded, "address_origin"),
             Some(Verdict::Guarded { .. }) => (GuardState::Guarded, ""),
             _ if no_mechanism => (GuardState::Unguarded, ""),
             Some(Verdict::Unproven { reason, .. }) => (GuardState::Unknown, reason.code),
@@ -667,16 +671,41 @@ pub fn analyze(
                 .or_insert((s.ip, 0));
             e.1 += 1;
         }
+        let second = matches!(origin, Some(Origin::Proven(_)))
+            || matches!(verdict.as_deref(), Some(Verdict::Guarded { named: Some(_), .. }));
         let ent = per_fn
             .entry(f)
             .or_default()
-            .entry((s.mnemonic, s.key, state, code))
+            .entry((s.mnemonic, s.key, state, code, second))
             .or_insert((s.names, 0, Vec::new(), verdict, origin));
         ent.1 += 1;
         if ent.2.len() < LIST_MAX {
             ent.2.push(s.ip);
         }
     }
+    let evidence_of = |v: &Verdict| match v.clone() {
+        Verdict::Guarded { tests, branches, callers, os_checked, ifunc, named } => Some(GuardEvidence {
+            kind: if named.is_some() {
+                ORIGIN
+            } else if ifunc.is_some() {
+                "ifunc"
+            } else {
+                "cpuid_branch"
+            },
+            resolver: ifunc.map(|x| fname(x.0)),
+            dispatched: ifunc.map(|x| fname(x.1)),
+            via: ifunc
+                .and_then(|x| resolvers.get(&x.0))
+                .map(|s| s.iter().copied().collect())
+                .unwrap_or_default(),
+            tests,
+            branches,
+            callers,
+            named_at: named.unwrap_or_default(),
+            os_support_checked: os_checked,
+        }),
+        Verdict::Unproven { .. } => None,
+    };
     for (f, groups) in per_fn {
         let mut fr = FunctionReport {
             name: f.and_then(|f| fs[f].names.first().cloned()),
@@ -691,7 +720,7 @@ pub fn analyze(
             outside: 0,
             sites: Vec::new(),
         };
-        for ((mnemonic, key, state, _), (names, count, ips, verdict, origin)) in groups {
+        for ((mnemonic, key, state, _, _), (names, count, ips, verdict, origin)) in groups {
             let class = classes.get(&key).map(|c| c.class).unwrap_or(Class::Unknown);
             let mut locations: Vec<Location> = Vec::new();
             if let Some(dw) = &dw {
@@ -720,41 +749,18 @@ pub fn analyze(
                 *a.needs_action_by_features.entry(key.clone()).or_insert(0) += count;
                 fr.guard = state;
             }
-            let (evidence, reason) = match verdict.as_deref().cloned() {
-                Some(Verdict::Guarded {
-                    tests,
-                    branches,
-                    callers,
-                    os_checked,
-                    ifunc,
-                    named,
-                }) => (
-                    Some(GuardEvidence {
-                        kind: if named.is_some() {
-                            "address_origin"
-                        } else if ifunc.is_some() {
-                            "ifunc"
-                        } else {
-                            "cpuid_branch"
-                        },
-                        resolver: ifunc.map(|x| fname(x.0)),
-                        dispatched: ifunc.map(|x| fname(x.1)),
-                        via: ifunc
-                            .and_then(|x| resolvers.get(&x.0))
-                            .map(|s| s.iter().copied().collect())
-                            .unwrap_or_default(),
-                        tests,
-                        branches,
-                        callers,
-                        named_at: named.unwrap_or_default(),
-                        os_support_checked: os_checked,
-                    }),
-                    None,
-                ),
-                Some(Verdict::Unproven { reason, .. }) if state == GuardState::Unknown => {
-                    (None, Some(reason))
-                }
-                _ => (None, None),
+            let (origin_reason, origin_evidence) = match origin.filter(|_| state == GuardState::Unknown) {
+                Some(Origin::Not(r)) => (Some(Reason::clone(&r)), None),
+                Some(Origin::Proven(v)) => (None, evidence_of(&v)),
+                None => (None, None),
+            };
+            if origin_evidence.is_some() {
+                a.counts.unknown_but_origin += count;
+            }
+            let evidence = verdict.as_deref().and_then(evidence_of);
+            let reason = match verdict.as_deref() {
+                Some(Verdict::Unproven { reason, .. }) if state == GuardState::Unknown => Some(reason.clone()),
+                _ => None,
             };
             fr.sites.push(SiteGroup {
                 mnemonic,
@@ -764,7 +770,8 @@ pub fn analyze(
                 guard: state,
                 evidence,
                 reason,
-                origin_reason: origin.filter(|_| state == GuardState::Unknown).map(|r| Reason::clone(&r)),
+                origin_reason,
+                origin_evidence,
                 addresses: ips.iter().map(|x| format!("{:#x}", x)).collect(),
                 locations,
             });

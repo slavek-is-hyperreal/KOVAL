@@ -4,6 +4,7 @@
 use crate::analyze::{self, Classes, FileAnalysis, GuardState, LIST_MAX};
 use crate::closure::{self, Node, Role, Unresolved};
 use crate::elf::Elf;
+use crate::level2::ORIGIN;
 use crate::rules::{self, Class};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,6 +117,8 @@ pub struct Summary {
     pub guarded: u64,
     pub unguarded: u64,
     pub unknown: u64,
+    /// Those of `unknown` that the second proof would call guarded.
+    pub unknown_but_origin: u64,
     /// `unguarded + unknown`: what a run on the target may hit.
     pub needs_action: u64,
     /// Needs-action instructions per SWARog class.
@@ -190,7 +193,7 @@ pub struct Report {
     pub notes: Vec<Note>,
 }
 
-pub const GUARD_NOTE: &str = "level 2, static and heuristic. `guarded`: every path to the instruction passes a successful CPUID test of the features it needs (evidence: cpuid_branch), for an ifunc implementation on the path of the resolver that returns it (evidence: ifunc), for a function called through pointers at every place that its address can come from (evidence: address_origin). `unguarded`: the file has no guard mechanism at all (no ifunc, no cpuid/xgetbv, no CPU-feature symbols); a caller in another module (or a dlopen after a check) can still guard it. `unknown`: not proven, see `reason`. `findings` lists tests of the wrong feature. Confirm with a run under Intel SDE emulating the target.";
+pub const GUARD_NOTE: &str = "level 2, static and heuristic. `guarded`: every path to the instruction passes a successful CPUID test of the features it needs (evidence: cpuid_branch), for an ifunc implementation on the path of the resolver that returns it (evidence: ifunc). For a function called through pointers a second proof (address_origin) looks at every place that its address can come from: it does not count yet, its sites stay `unknown`, and `origin_evidence` holds what it shows. `unguarded`: the file has no guard mechanism at all (no ifunc, no cpuid/xgetbv, no CPU-feature symbols); a caller in another module (or a dlopen after a check) can still guard it. `unknown`: not proven, see `reason`. `findings` lists tests of the wrong feature. Confirm with a run under Intel SDE emulating the target.";
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -292,6 +295,7 @@ pub fn run(binary: &Path, target: Target, opts: &Options) -> Result<Report, Stri
         s.guarded += a.counts.guarded;
         s.unguarded += a.counts.unguarded;
         s.unknown += a.counts.unknown;
+        s.unknown_but_origin += a.counts.unknown_but_origin;
         s.tzcnt_on_non_bmi += a.tzcnt_on_non_bmi;
         s.prefetchw_as_hint += a.prefetchw_as_hint;
         if a.outside > 0 {
@@ -637,6 +641,9 @@ pub fn human(r: &Report, verbose: bool) -> String {
                 ": {} guarded, {} unknown, {} unguarded",
                 a.counts.guarded, a.counts.unknown, a.counts.unguarded
             );
+            if a.counts.unknown_but_origin > 0 {
+                let _ = write!(o, " ({} of the unknown: a second proof would say guarded, but it does not count yet)", a.counts.unknown_but_origin);
+            }
         }
         let _ = writeln!(o);
         if a.tzcnt_on_non_bmi > 0 {
@@ -798,7 +805,7 @@ pub fn human(r: &Report, verbose: bool) -> String {
                     ),
                     _ => writeln!(
                         o,
-                        "            evidence: {} tests {} at {}{}{}{}",
+                        "            evidence: {}: tests {} at {}{}{}{}",
                         ev.kind,
                         ev.tests.join(", "),
                         ev.branches.join(", "),
@@ -833,6 +840,15 @@ pub fn human(r: &Report, verbose: bool) -> String {
             for r in origins {
                 let _ = writeln!(o, "            origin: {}", r);
             }
+            let seconds: BTreeSet<String> = func
+                .sites
+                .iter()
+                .filter_map(|g| g.origin_evidence.as_ref())
+                .map(|e| format!("tests {} at {}; its address is taken only at {}", e.tests.join(", "), e.branches.join(", "), e.named_at.join(", ")))
+                .collect();
+            for e in seconds {
+                let _ = writeln!(o, "            second proof (does not count yet): would say guarded: {}: {}", ORIGIN, e);
+            }
             for h in &func.hints {
                 let _ = writeln!(o, "            hint: {}", h);
             }
@@ -852,7 +868,7 @@ pub fn human(r: &Report, verbose: bool) -> String {
     let _ = writeln!(o);
     let _ = writeln!(
         o,
-        "summary: {} of {} files have instructions outside {}: {} outside, {} guarded, {} unknown, {} unguarded{}",
+        "summary: {} of {} files have instructions outside {}: {} outside, {} guarded, {} unknown, {} unguarded{}{}",
         s.files_with_findings,
         s.files,
         r.target.name,
@@ -860,6 +876,11 @@ pub fn human(r: &Report, verbose: bool) -> String {
         s.guarded,
         s.unknown,
         s.unguarded,
+        if s.unknown_but_origin > 0 {
+            format!("; {} of the unknown would be guarded by the second proof, which does not count yet", s.unknown_but_origin)
+        } else {
+            String::new()
+        },
         if s.needs_action_by_class.is_empty() {
             String::new()
         } else {

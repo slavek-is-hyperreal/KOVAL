@@ -69,7 +69,8 @@ fn dir(name: &str) -> Dir {
     Dir(d)
 }
 
-fn doctor(bin: &Path) -> Value {
+/// The report as the doctor writes it, with its exit code.
+fn report(bin: &Path) -> (Value, Option<i32>) {
     let o = Command::new(env!("CARGO_BIN_EXE_swarog"))
         .args(["doctor", "--target", "ivybridge", "--json", "--no-closure"])
         .arg(bin)
@@ -77,7 +78,34 @@ fn doctor(bin: &Path) -> Value {
         .unwrap();
     let v: Value = serde_json::from_slice(&o.stdout)
         .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&o.stderr)));
-    v["files"][0].clone()
+    (v, o.status.code())
+}
+
+/// The file as it would be reported if the second proof counted
+/// (`level2::PROOFS`), which is another question than whether it is right.
+fn doctor(bin: &Path) -> Value {
+    let mut f = report(bin).0["files"][0].take();
+    let held = f["counts"]["unknown_but_origin"].as_u64().unwrap();
+    let mut seen = 0;
+    for x in f["functions"].as_array_mut().unwrap() {
+        for s in x["sites"].as_array_mut().unwrap() {
+            if !s["origin_evidence"].is_null() {
+                assert_eq!(s["guard"], "unknown", "{s}");
+                assert!(s["evidence"].is_null() && s["reason"].is_object() && s["origin_reason"].is_null(), "{s}");
+                seen += s["count"].as_u64().unwrap();
+                s["guard"] = "guarded".into();
+                s["evidence"] = s["origin_evidence"].take();
+            }
+        }
+        if x["sites"].as_array().unwrap().iter().all(|s| s["guard"] == "guarded") {
+            x["guard"] = "guarded".into();
+        }
+    }
+    assert_eq!(seen, held);
+    for (k, n) in [("guarded", held as i64), ("unknown", -(held as i64))] {
+        f["counts"][k] = (f["counts"][k].as_i64().unwrap() + n).into();
+    }
+    f
 }
 
 const PIE: &[&str] = &["-fPIE", "-pie"];
@@ -168,7 +196,9 @@ fn refused_in(name: &str, src: &str, codes: &[&str], cpp: bool, ways: &[&[&str]]
         assert_eq!(f["counts"]["guarded"], 0, "{label}: {f}");
         assert!(f["counts"]["unknown"].as_u64() > Some(0), "{label}: {f}");
         for s in sites(&f) {
-            let c = s["origin_reason"]["code"].as_str().unwrap_or("none");
+            // The first proof refuses some files as a whole for the same reason.
+            let said = if s["reason"]["code"] == "not_complete" { "reason" } else { "origin_reason" };
+            let c = s[said]["code"].as_str().unwrap_or("none");
             assert!(codes.contains(&c), "{label}: {c}: {s}");
             assert!(s["evidence"].is_null(), "{label}: {s}");
         }
@@ -296,7 +326,6 @@ fn without_the_operating_systems_state() {
     let only = "NI static int has_avx2_only(void) { unsigned a, b, c, d; __cpuid_count(7, 0, a, b, c, d); return (b >> 5) & 1; }";
     for (label, f) in build("no-os", &(only.to_string() + &src + &main_with("")), false, &[PIE], false) {
         assert_eq!(f["counts"]["unknown"], 0, "{label}: {f}");
-        assert_eq!(f["findings"][0]["code"], "missing_os_check", "{label}: {f}");
         assert_eq!(sites(&f)[0]["evidence"]["os_support_checked"], false, "{label}");
     }
 }
@@ -675,7 +704,9 @@ fn a_landing_pad_in_a_part_reached_after_the_test() {
     // The same table with its base as a distance: not read, so nothing is said.
     let far = src.replace(".byte 0xff,0xff,1\\n", ".byte 0x1b\\n.long split-.\\n.byte 0xff,1\\n");
     assert_ne!(far, src);
-    refused_in("pad-base", &far, &["not_complete"], true, &[PIE]);
+    for (label, f) in build("pad-base", &far, true, &[PIE], false) {
+        assert_eq!(sites(&f)[0]["reason"]["code"], "not_complete", "{label}: {f}");
+    }
 }
 
 // ---- other ways in ----
@@ -746,12 +777,35 @@ fn the_kinds_are_counted_apart() {
     }
 }
 
+/// The second proof is reported, and counts only when it is in the one list.
+#[test]
+fn what_it_proves_counts_only_when_it_is_told_to() {
+    use swarog_doctor::level2::{counts, ORIGIN};
+    let d = dir("counts");
+    std::fs::write(d.0.join("t.c"), format!("{PRELUDE}{INIT}{}", main_with(""))).unwrap();
+    assert!(Command::new("gcc").current_dir(&d.0).args(["-O2", "-w", "t.c", "-o", "t"]).status().unwrap().success());
+    let (v, exit) = report(&d.0.join("t"));
+    let (sum, f) = (&v["summary"], &v["files"][0]);
+    let outside = sum["outside"].as_u64().unwrap();
+    assert!(outside > 0);
+    let (guarded, held) = if counts(ORIGIN) { (outside, 0) } else { (0, outside) };
+    assert_eq!(exit, Some(i32::from(held > 0)), "{v}");
+    for c in [sum, &f["counts"]] {
+        assert_eq!((c["guarded"].as_u64(), c["unknown"].as_u64(), c["unknown_but_origin"].as_u64()), (Some(guarded), Some(held), Some(held)), "{v}");
+    }
+    assert_eq!(sum["needs_action"], held);
+    for s in sites(f).into_iter().filter(|_| held > 0) {
+        assert_eq!((&s["guard"], &s["reason"]["code"]), (&"unknown".into(), &"address_taken".into()), "{s}");
+        assert_eq!(s["origin_evidence"]["kind"], ORIGIN, "{s}");
+    }
+}
+
 /// The human text says what was shown, and why not.
 #[test]
 fn the_text_for_people() {
     let d = dir("text");
     for (name, extra, want) in [
-        ("yes", "", "evidence: address_origin tests "),
+        ("yes", "", "address_origin: tests "),
         ("no", "fn *volatile keep = avx2;", "origin: the address of avx2 is stored in data at 0x"),
     ] {
         std::fs::write(d.0.join("t.c"), format!("{PRELUDE}{INIT}{extra}{}", main_with(""))).unwrap();

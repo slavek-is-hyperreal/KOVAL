@@ -36,6 +36,8 @@ const MAX_INLINE: usize = 3000;
 /// Instructions evaluated per function analysis, callees included.
 const BUDGET: u64 = 1_000_000;
 const MAX_TABLE: u64 = 4096;
+/// Longest gap between two arguments on the stack (the largest alignment).
+const ARGUMENTS: i64 = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Region {
@@ -63,7 +65,23 @@ pub trait World {
     /// Registers the calling convention preserves, but the function starting
     /// here does not (hand-written assembly with its own convention).
     fn breaks(&self, a: u64) -> u16;
-    /// A `lea` here yields an address only compared, never used (the
+    /// Registers outside the convention's arguments that the function starting
+    /// here uses as it finds them (hand-written assembly, and the compilers'
+    /// thunks for jumps through a register).
+    fn takes(&self, a: u64) -> u16;
+    /// Registers (general, vector) that a call to the function starting here
+    /// may change; all that the convention lets it, when that is not known.
+    /// Compilers keep values in the others over a call (`-fipa-ra`).
+    fn changes(&self, a: u64) -> (u16, u16);
+    /// May return a second time, after more of the caller has run (`setjmp`,
+    /// `vfork`).
+    fn twice(&self, a: u64) -> bool;
+    /// Code takes this address, or data holds it, or `derive` was told of it.
+    /// Any other number is no address, whatever it looks like.
+    fn named(&self, a: u64) -> bool;
+    /// Code computes this address from another one.
+    fn derive(&self, a: u64);
+    /// An instruction here yields an address only compared, never used (the
     /// start-up code's `__TMC_END__`).
     fn no_pointer(&self, ip: u64) -> bool;
     /// The file refers to this constant address directly.
@@ -273,6 +291,8 @@ pub struct Outcome {
     pub needs_caller: bool,
     /// Tracked cells read (their start addresses).
     pub reads: BTreeSet<u64>,
+    /// Where the jump tables lead that were followed.
+    pub tables: BTreeSet<u64>,
     /// Functions called but not followed, also from followed callees.
     pub opaque: BTreeSet<u64>,
     /// Instructions evaluated.
@@ -465,7 +485,8 @@ impl<'a, W: World> Flow<'a, W> {
             work.insert(*a);
         }
         let targets = static_targets(u);
-        let live = live_in(u, leaders, self.one_result);
+        let world = self.world;
+        let live = live_in(u, leaders, self.one_result, &|t| world.takes(t));
         let mut orphans_done = false;
         loop {
             let Some(b) = work.pop_first() else {
@@ -554,7 +575,7 @@ impl<'a, W: World> Flow<'a, W> {
                     }
                     FlowControl::IndirectBranch => {
                         falls = false;
-                        match self.indirect(&x, &mut s) {
+                        match self.indirect(&x, &mut s, Some(u)) {
                             Some(ts) => {
                                 for (t, f) in ts {
                                     let mut a = s.clone();
@@ -598,6 +619,12 @@ impl<'a, W: World> Flow<'a, W> {
                     FlowControl::Return => {
                         self.leave(&s, &mut exit);
                         falls = false;
+                    }
+                    FlowControl::Call if own_call(u, starts, &x) => {
+                        // It may do anything with what it finds, and the code
+                        // behind the call goes on with that.
+                        self.forget(&mut s);
+                        next.push((x.near_branch_target(), s.clone(), ip, 0));
                     }
                     FlowControl::Call | FlowControl::IndirectCall => {
                         falls = self.call(&x, &mut s, &mut out);
@@ -693,7 +720,24 @@ impl<'a, W: World> Flow<'a, W> {
                 return Err(unseen);
             }
         }
+        out.tables = tables.clone();
         Ok(Run { out, exit })
+    }
+
+    /// Nothing is known any more but the facts; what the registers and the
+    /// frame held may be used anywhere.
+    fn forget(&mut self, s: &mut State) {
+        let held: Vec<V> = s.r.iter().chain(s.x.iter().flatten()).cloned().collect();
+        for v in held {
+            self.escape(&v);
+        }
+        self.drop_slots(s);
+        *s = State {
+            r: std::array::from_fn(|_| UNK),
+            leaked: true,
+            p: s.p,
+            ..State::entry()
+        };
     }
 
     fn lost(&mut self, l: Loss) {
@@ -719,6 +763,22 @@ impl<'a, W: World> Flow<'a, W> {
     }
 
     fn leave(&mut self, s: &State, exit: &mut Option<Exit>) {
+        // It goes on at what stands on top of the stack.
+        let top: Vec<V> = match s.r[RSP] {
+            V::Frame { base, off } => s
+                .slots
+                .iter()
+                .filter(|((b, o), (n, _))| {
+                    *b == base && *o < off.saturating_add(8) && o.saturating_add(*n as i64) > off
+                })
+                .map(|(_, (_, v))| v.clone())
+                .collect(),
+            _ => s.slots.values().map(|x| x.1.clone()).collect(),
+        };
+        // Results in vector registers are not followed to the caller.
+        for v in top.iter().chain(s.x[..2].iter().flatten()) {
+            self.escape(v);
+        }
         let e = Exit {
             rax: s.r[RAX].clone(),
             rdx: if self.one_result {
@@ -780,9 +840,14 @@ impl<'a, W: World> Flow<'a, W> {
                 if v.len() == 1 && self.world.noreturn(v[0]) {
                     return false;
                 }
+                if v.iter().any(|a| self.world.twice(*a)) {
+                    self.opaque(s, None);
+                    self.forget(s);
+                    return true;
+                }
             }
         }
-        match self.indirect(x, s) {
+        match self.indirect(x, s, None) {
             Some(ts) => {
                 let single = ts.len() == 1;
                 for (t, f) in &ts {
@@ -799,6 +864,11 @@ impl<'a, W: World> Flow<'a, W> {
                         s.r[i] = UNK;
                     }
                 }
+                let taken = ts.iter().fold(0u16, |m, (t, _)| m | self.world.takes(*t));
+                for i in (0..16).filter(|i| *i != RSP && taken >> i & 1 == 1) {
+                    let v = s.r[i].clone();
+                    self.lose(s, &v);
+                }
                 self.opaque(s, None);
             }
             None => self.opaque(s, None),
@@ -807,8 +877,14 @@ impl<'a, W: World> Flow<'a, W> {
     }
 
     /// Functions an indirect call or jump goes to, with what selecting each
-    /// one proves; `None` when not known.
-    fn indirect(&mut self, x: &Instruction, s: &mut State) -> Option<Vec<(u64, Facts)>> {
+    /// one proves; `None` when not known. `own`: the unit in which a jump is
+    /// followed.
+    fn indirect(
+        &mut self,
+        x: &Instruction,
+        s: &mut State,
+        own: Option<&Unit>,
+    ) -> Option<Vec<(u64, Facts)>> {
         let v = self.read(x, 0, s);
         let a = v.alts()?;
         if !a.iter().all(|(c, _)| self.world.region(*c) == Region::Code) {
@@ -816,7 +892,9 @@ impl<'a, W: World> Flow<'a, W> {
         }
         if self.depth > 0 {
             // Only the outermost function's calls are recorded.
-            self.escape(&v);
+            for (t, _) in a.iter().filter(|(t, _)| own.is_none_or(|u| !u.contains(*t))) {
+                self.escape(&V::c(*t));
+            }
         }
         self.dispatches |= a.len() > 1;
         Some(a)
@@ -915,6 +993,17 @@ impl<'a, W: World> Flow<'a, W> {
             self.opaque(s, Some(t));
             return false;
         }
+        // Not as an argument: no callee is followed with these.
+        let taken = self.world.takes(t);
+        for i in (0..16).filter(|i| *i != RSP && taken >> i & 1 == 1) {
+            let v = s.r[i].clone();
+            self.lose(s, &v);
+        }
+        if self.world.twice(t) {
+            self.opaque(s, Some(t));
+            self.forget(s);
+            return true;
+        }
         let callee = self.world.callee(t).filter(|u| u.code.len() <= MAX_INLINE);
         if callee.is_none() {
             self.reads.insert(t);
@@ -995,13 +1084,18 @@ impl<'a, W: World> Flow<'a, W> {
 
     fn clobber_call(&mut self, s: &mut State, callee: Option<u64>) {
         let broken = callee.map_or(0, |t| self.world.breaks(t));
+        let (general, vector) = callee.map_or((!0, !0), |t| self.world.changes(t));
         for (i, r) in s.r.iter_mut().enumerate() {
-            let kept = CALL_KEEPS.contains(&i) && (*r == UNK || broken >> i & 1 == 0);
-            if i != RSP && !kept {
+            let changed = if CALL_KEEPS.contains(&i) { broken } else { general };
+            if i != RSP && *r != UNK && changed >> i & 1 == 1 {
                 *r = UNK;
             }
         }
-        s.x = std::array::from_fn(|_| [UNK, UNK]);
+        for (i, x) in s.x.iter_mut().enumerate() {
+            if vector >> i & 1 == 1 {
+                *x = [UNK, UNK];
+            }
+        }
         s.fl = Fl::Unk;
     }
 
@@ -1023,16 +1117,30 @@ impl<'a, W: World> Flow<'a, W> {
                 _ => self.lose(s, &v),
             }
         }
+        for v in s.x[..8].iter().flatten().cloned().collect::<Vec<V>>() {
+            self.lose(s, &v);
+        }
         let top = match s.r[RSP] {
             V::Frame { base, off } => Some((base, off)),
             _ => None,
         };
-        // Outgoing stack arguments; with a leaked frame, every slot.
+        // Outgoing stack arguments, which a structure passed by value can make
+        // as large as it likes: they end where nothing was stored for a while.
+        // With a leaked frame, every slot.
+        let end = top.map_or(0, |(b, o)| {
+            s.slots.range((b, o)..).take_while(|((sb, _), _)| *sb == b).fold(
+                o.saturating_add(ARGUMENTS),
+                |end, ((_, so), (n, _))| match *so < end {
+                    true => end.max(so.saturating_add(*n as i64).saturating_add(ARGUMENTS)),
+                    false => end,
+                },
+            )
+        });
         let passed: Vec<V> = s
             .slots
             .iter()
             .filter(|((b, o), _)| {
-                s.leaked || top.is_none_or(|(tb, to)| *b != tb || (*o >= to && *o < to.saturating_add(64)))
+                s.leaked || top.is_none_or(|(tb, to)| *b != tb || (*o >= to && *o < end))
             })
             .map(|(_, (_, v))| v.clone())
             .collect();
@@ -1355,7 +1463,30 @@ impl<'a, W: World> Flow<'a, W> {
                 self.load(a, x.memory_size().size() as u32, s)
             }
             OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64 => UNK,
+            _ if self.world.no_pointer(x.ip()) => UNK,
             _ => V::c(x.immediate(n)),
+        }
+    }
+
+    /// Arithmetic with an address: what comes out is followed as far as it is
+    /// an address again. Else the address went into something (a number with
+    /// other bits, a distance) from which it can be made again.
+    fn turned(&mut self, s: &mut State, from: &[&V], to: &V) {
+        let place = |a: u64| matches!(self.world.region(a), Region::Code | Region::Writable);
+        let gone: Vec<V> = from
+            .iter()
+            .filter(|v| v.alts().is_some_and(|l| l.iter().any(|x| place(x.0) && self.world.named(x.0))))
+            .map(|v| (*v).clone())
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        let to = to.alts().unwrap_or_default();
+        to.iter().filter(|x| place(x.0)).for_each(|x| self.world.derive(x.0));
+        if to.is_empty() || to.iter().any(|x| !place(x.0)) {
+            for v in gone {
+                self.lose(s, &v);
+            }
         }
     }
 
@@ -1537,11 +1668,14 @@ impl<'a, W: World> Flow<'a, W> {
                 let b = self.read(x, 1, s).trunc(w);
                 let v = match x.mnemonic() {
                     M::Xor if same => V::c(0),
-                    _ if same => a,
+                    _ if same => a.clone(),
                     M::And => self.logic(s, &a, &b, V::and),
                     M::Or => self.logic(s, &a, &b, V::or),
                     _ => self.logic(s, &a, &b, V::xor),
                 };
+                if !same {
+                    self.turned(s, &[&a, &b], &v);
+                }
                 self.write(x, 0, v.clone(), s);
                 s.fl = Fl::Res {
                     v,
@@ -1553,6 +1687,7 @@ impl<'a, W: World> Flow<'a, W> {
             M::Not => {
                 let a = self.read(x, 0, s);
                 let v = a.not(w);
+                self.turned(s, &[&a], &v);
                 self.write(x, 0, v, s);
             }
             M::Test | M::Cmp => self.compare(x, s),
@@ -1579,6 +1714,8 @@ impl<'a, W: World> Flow<'a, W> {
                 if v == UNK || v == V::unk(w) {
                     self.lose(s, &a);
                     self.lose(s, &b);
+                } else if !same {
+                    self.turned(s, &[&a, &b], &v);
                 }
                 self.write(x, 0, v.clone(), s);
                 s.fl = match x.mnemonic() {
@@ -1603,6 +1740,7 @@ impl<'a, W: World> Flow<'a, W> {
                     None if a.shr(1, w) == V::c(0) => V::spread(a.bit(0), w),
                     None => V::unk(w),
                 };
+                self.turned(s, &[&a], &v);
                 self.write(x, 0, v.clone(), s);
                 s.fl = Fl::Res {
                     v,
@@ -1626,6 +1764,7 @@ impl<'a, W: World> Flow<'a, W> {
                             M::Sar => (a.sar(n, w), a.bit(n - 1)),
                             _ => (a.shl(n, w), a.bit(w - n)),
                         };
+                        self.turned(s, &[&a], &v);
                         self.write(x, 0, v.clone(), s);
                         s.fl = Fl::Res {
                             v,
@@ -1660,6 +1799,7 @@ impl<'a, W: World> Flow<'a, W> {
                     }
                     _ => V::unk(w),
                 };
+                self.turned(s, &[&a, &b], &v);
                 self.write(x, 0, v, s);
                 s.fl = Fl::Unk;
             }
@@ -1677,6 +1817,7 @@ impl<'a, W: World> Flow<'a, W> {
                         (M::Btr, Some(b)) => a.and(&V::c(!b)),
                         (_, Some(b)) => a.xor(&V::c(b)),
                     };
+                    self.turned(s, &[&a], &v);
                     self.write(x, 0, v, s);
                 }
             }
@@ -1861,6 +2002,9 @@ impl<'a, W: World> Flow<'a, W> {
             for r in raw {
                 self.lose(s, &r);
             }
+        } else if x.memory_index() != Register::None || x.memory_displacement64() != 0 {
+            let (b, i) = (self.reg(s, x.memory_base()), self.reg(s, x.memory_index()));
+            self.turned(s, &[&b, &i, &d], &v);
         }
         v
     }
@@ -2154,6 +2298,12 @@ fn holds(cc: ConditionCode, a: u64, b: u64, w: u32) -> bool {
     }
 }
 
+/// A call to code of the same unit that is not a function's start.
+fn own_call(u: &Unit, starts: &[(u64, State)], x: &Instruction) -> bool {
+    let t = x.near_branch_target();
+    u.contains(t) && !u.starts.contains(&t) && !starts.iter().any(|s| s.0 == t)
+}
+
 /// Direct branch targets and fallthroughs inside the unit.
 fn static_targets(u: &Unit) -> BTreeSet<u64> {
     let mut t = BTreeSet::new();
@@ -2164,6 +2314,10 @@ fn static_targets(u: &Unit) -> BTreeSet<u64> {
                 t.insert(x.next_ip());
             }
             FlowControl::UnconditionalBranch => {
+                t.insert(x.near_branch_target());
+            }
+            // Code of its own that it calls.
+            FlowControl::Call => {
                 t.insert(x.near_branch_target());
             }
             _ if x.mnemonic() == M::Xbegin => {
@@ -2197,7 +2351,12 @@ fn static_leaders(u: &Unit) -> BTreeSet<u64> {
 
 /// Registers (bit per number) that may be read before they are written,
 /// at each block start. A dead register's value must not count as used.
-fn live_in(u: &Unit, leaders: &BTreeSet<u64>, one_result: bool) -> BTreeMap<u64, u16> {
+fn live_in(
+    u: &Unit,
+    leaders: &BTreeSet<u64>,
+    one_result: bool,
+    takes: &dyn Fn(u64) -> u16,
+) -> BTreeMap<u64, u16> {
     // Per block: (read before written, written), successors.
     struct B {
         uses: u16,
@@ -2255,6 +2414,9 @@ fn live_in(u: &Unit, leaders: &BTreeSet<u64>, one_result: bool) -> BTreeMap<u64,
         if matches!(flow, FlowControl::Call | FlowControl::IndirectCall) {
             uses |= CALL_READS.iter().fold(1 << RAX, |m, r| m | 1 << r);
         }
+        if flow == FlowControl::Call {
+            uses |= takes(x.near_branch_target());
+        }
         b.uses |= uses & !b.defs;
         b.defs |= defs & !uses;
         match flow {
@@ -2262,6 +2424,9 @@ fn live_in(u: &Unit, leaders: &BTreeSet<u64>, one_result: bool) -> BTreeMap<u64,
             FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch => {
                 b.next.push(x.near_branch_target());
                 b.open |= !u.contains(x.near_branch_target());
+            }
+            FlowControl::Call if u.contains(x.near_branch_target()) => {
+                b.next.push(x.near_branch_target())
             }
             _ if x.mnemonic() == M::Xbegin => b.next.push(x.near_branch_target()),
             _ => {}
@@ -2309,10 +2474,145 @@ fn live_in(u: &Unit, leaders: &BTreeSet<u64>, one_result: bool) -> BTreeMap<u64,
 
 /// Registers the function at `start` may read before it writes them.
 pub fn reads_at(u: &Unit, start: u64) -> u16 {
-    live_in(u, &static_leaders(u), false)
+    live_in(u, &static_leaders(u), false, &|_| 0)
         .get(&start)
         .copied()
         .unwrap_or(!0)
+}
+
+/// Registers besides the convention's arguments that the code at `start` uses
+/// before it writes them, but not only to save them: pushed, or stored in the
+/// frame, except where the next instruction returns there. `of`: the same for
+/// the functions it calls and jumps to.
+pub fn takes_at(u: &Unit, start: u64, of: &dyn Fn(u64) -> u16) -> u16 {
+    let conventional = CALL_READS.iter().fold(1u16 << RSP, |m, r| m | 1 << r);
+    let mut factory = InstructionInfoFactory::new();
+    let steps: Vec<(u16, u16, [Option<usize>; 2])> = u
+        .code
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let flow = x.flow_control();
+            let next = u.code.get(i + 1).filter(|y| y.ip() == x.next_ip());
+            let frame = |r: Register| matches!(r.full_register(), Register::RSP | Register::RBP);
+            let save = match x.mnemonic() {
+                M::Push => x.op0_kind() == OpKind::Register,
+                M::Mov => x.op0_kind() == OpKind::Memory && frame(x.memory_base()),
+                _ => false,
+            } && next.is_none_or(|y| y.flow_control() != FlowControl::Return);
+            let same = x.op_count() == 2
+                && x.op0_kind() == OpKind::Register
+                && x.op1_kind() == OpKind::Register
+                && x.op0_register() == x.op1_register()
+                && matches!(x.mnemonic(), M::Xor | M::Sub | M::Sbb);
+            let (mut uses, mut defs) = (0u16, 0u16);
+            for r in factory.info(x).used_registers() {
+                let Some(n) = gpr(r.register()) else { continue };
+                match r.access() {
+                    OpAccess::Write if width(r.register()) >= 32 => defs |= 1 << n,
+                    _ if same => defs |= 1 << n,
+                    // A new low part of a register uses nothing of the old one.
+                    OpAccess::Write | OpAccess::CondWrite | OpAccess::None => {}
+                    _ if save => {}
+                    _ => uses |= 1 << n,
+                }
+            }
+            let t = x.near_branch_target();
+            let (mut to, mut on) = (None, next.map(|_| i + 1));
+            match flow {
+                FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch | FlowControl::Call => {
+                    match u.index(t).filter(|_| u.contains(t)) {
+                        Some(k) => to = Some(k),
+                        None => uses |= of(t),
+                    }
+                    if flow == FlowControl::UnconditionalBranch {
+                        on = None;
+                    }
+                }
+                FlowControl::Return | FlowControl::IndirectBranch | FlowControl::Exception => on = None,
+                _ => {}
+            }
+            (uses, defs & !uses, [to, on])
+        })
+        .collect();
+    let mut live = vec![0u16; steps.len()];
+    loop {
+        let mut changed = false;
+        for (i, (uses, defs, next)) in steps.iter().enumerate().rev() {
+            let out = next.iter().flatten().fold(0, |m, k| m | live[*k]);
+            let n = uses | out & !defs;
+            changed |= n != live[i];
+            live[i] = n;
+        }
+        if !changed {
+            break;
+        }
+    }
+    u.index(start).map_or(0, |i| live[i]) & !conventional
+}
+
+/// Registers (general, vector) that the unit's own code writes.
+pub fn written(u: &Unit) -> (u16, u16) {
+    let mut factory = InstructionInfoFactory::new();
+    let (mut general, mut vector) = (0u16, 0u16);
+    for x in &u.code {
+        for r in factory.info(x).used_registers() {
+            if matches!(r.access(), OpAccess::None | OpAccess::Read | OpAccess::CondRead | OpAccess::NoMemAccess) {
+                continue;
+            }
+            let r = r.register();
+            if let Some(n) = gpr(r) {
+                general |= 1 << n;
+            } else if r.is_vector_register() && r.number() < 16 {
+                vector |= 1 << r.number();
+            }
+        }
+        if matches!(x.mnemonic(), M::Vzeroall | M::Vzeroupper | M::Fxrstor | M::Fxrstor64 | M::Xrstor | M::Xrstor64 | M::Xrstors | M::Xrstors64) {
+            vector = !0;
+        }
+    }
+    (general, vector)
+}
+
+/// The function reads, or takes off the stack, the address that it returns to,
+/// as every function does that can return there again later.
+pub fn reads_return_address(u: &Unit, start: u64) -> bool {
+    let Some(i) = u.index(start) else {
+        return false;
+    };
+    // How far the stack pointer is below its place at the entry.
+    let mut depth = 0i64;
+    let mut factory = InstructionInfoFactory::new();
+    for x in u.code[i..].iter().take(64) {
+        if !matches!(x.flow_control(), FlowControl::Next | FlowControl::ConditionalBranch) {
+            break;
+        }
+        let stack = x.memory_base() == Register::RSP && x.memory_index() == Register::None;
+        let reads = x.mnemonic() != M::Lea
+            && factory
+                .info(x)
+                .used_memory()
+                .iter()
+                .any(|m| matches!(m.access(), OpAccess::Read | OpAccess::CondRead | OpAccess::ReadWrite | OpAccess::ReadCondWrite));
+        if stack && reads && x.memory_displacement64() as i64 == depth {
+            return true;
+        }
+        let number = |x: &Instruction| {
+            (x.op0_kind() == OpKind::Register
+                && x.op0_register() == Register::RSP
+                && !matches!(x.op1_kind(), OpKind::Register | OpKind::Memory))
+            .then(|| x.immediate(1) as i64)
+        };
+        match x.mnemonic() {
+            M::Push => depth = depth.wrapping_add(8),
+            M::Pop if depth == 0 => return true,
+            M::Pop => depth = depth.wrapping_sub(8),
+            M::Sub => depth = depth.wrapping_add(number(x).unwrap_or(0)),
+            M::Add => depth = depth.wrapping_sub(number(x).unwrap_or(0)),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Callee-saved registers a function writes and never stores first.
@@ -2378,6 +2678,19 @@ mod tests {
         }
         fn breaks(&self, _: u64) -> u16 {
             0
+        }
+        fn takes(&self, _: u64) -> u16 {
+            0
+        }
+        fn named(&self, _: u64) -> bool {
+            true
+        }
+        fn derive(&self, _: u64) {}
+        fn changes(&self, _: u64) -> (u16, u16) {
+            (!0, !0)
+        }
+        fn twice(&self, _: u64) -> bool {
+            false
         }
         fn no_pointer(&self, _: u64) -> bool {
             false
