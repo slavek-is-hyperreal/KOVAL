@@ -29,6 +29,7 @@ const MAX_PAIRS: u64 = 2_000_000_000;
 const MAX_STEPS: u64 = 50_000_000;
 /// How far outside a function an address still counts as its own (`f - 8`).
 const NEAR: u64 = 64;
+const SHF_WRITE: u64 = 1;
 
 /// What the sweep notes for this proof, beside what `Collector` keeps.
 #[derive(Default)]
@@ -614,8 +615,10 @@ impl Solver<'_> {
                 if wide && d.get(i + 4..i + 8) == Some(&far.to_le_bytes()[4..]) {
                     got.iter().for_each(|base| found(base.wrapping_add(far)));
                 }
-                // In data that is written small numbers stand beside flags.
-                if v != 0 && at & 3 == 0 && self.file.image.region(at) == Region::Const && !self.own_offset(at, far) {
+                // Only in data that nobody writes, also not the loader: elsewhere
+                // small numbers stand beside flags.
+                let fixed = s.flags & (elf::SHF_EXECINSTR | SHF_WRITE) == 0;
+                if fixed && v != 0 && at & 3 == 0 && !self.own_offset(at, far) {
                     found(at.wrapping_add(far));
                     // From the start of its table: the next address below it
                     // that code names. (Every address near it would make a
