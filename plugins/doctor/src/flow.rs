@@ -2480,12 +2480,16 @@ pub fn reads_at(u: &Unit, start: u64) -> u16 {
         .unwrap_or(!0)
 }
 
+/// The registers in which a callee finds something by convention.
+pub fn conventional() -> u16 {
+    CALL_READS.iter().fold(1 << RSP, |m, r| m | 1 << r)
+}
+
 /// Registers besides the convention's arguments that the code at `start` uses
 /// before it writes them, but not only to save them: pushed, or stored in the
 /// frame, except where the next instruction returns there. `of`: the same for
 /// the functions it calls and jumps to.
 pub fn takes_at(u: &Unit, start: u64, of: &dyn Fn(u64) -> u16) -> u16 {
-    let conventional = CALL_READS.iter().fold(1u16 << RSP, |m, r| m | 1 << r);
     let mut factory = InstructionInfoFactory::new();
     let steps: Vec<(u16, u16, [Option<usize>; 2])> = u
         .code
@@ -2548,7 +2552,7 @@ pub fn takes_at(u: &Unit, start: u64, of: &dyn Fn(u64) -> u16) -> u16 {
             break;
         }
     }
-    u.index(start).map_or(0, |i| live[i]) & !conventional
+    u.index(start).map_or(0, |i| live[i]) & !conventional()
 }
 
 /// Registers (general, vector) that the unit's own code writes.

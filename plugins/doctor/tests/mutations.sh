@@ -181,6 +181,7 @@ mutate ways-vector-result flow.rs 'for v in top.iter().chain(s.x[..2].iter().fla
 mutate ways-vector-argument flow.rs 'for v in s.x[..8].iter()' 'for v in s.x[..0].iter()'
 mutate ways-stack-arguments flow.rs 'const ARGUMENTS: i64 = 64;' 'const ARGUMENTS: i64 = 0;'
 mutate ways-thunk flow.rs 'let taken = self.world.takes(t);' 'let taken = 0u16;'
+mutate ways-nameless-thunk level2.rs 'return !conventional();' 'return 0;'
 mutate ways-thunk-saves flow.rs 'next.is_none_or(|y| y.flow_control() != FlowControl::Return);' 'next.is_none_or(|y| y.ip() != 0);'
 mutate ways-kept-register flow.rs 'let (general, vector) = callee.map_or((!0, !0), |t| self.world.changes(t));' 'let (general, vector) = (!0u16, !0u16);'
 mutate ways-turned flow.rs 'if to.is_empty() || to.iter().any(|x| !place(x.0)) {' 'if to.len() > 99 {'

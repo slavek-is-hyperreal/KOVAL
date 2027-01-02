@@ -20,7 +20,7 @@ use crate::analyze::{demangle, Func};
 use crate::cpu::{self, Facts, IMPOSSIBLE};
 use crate::elf::Elf;
 use crate::flow::{
-    reads_at, reads_return_address, takes_at, unsaved, written, Events, Flow, Memory, Outcome, Region, Unit, World,
+    conventional, reads_at, reads_return_address, takes_at, unsaved, written, Events, Flow, Memory, Outcome, Region, Unit, World,
 };
 use crate::image::{noreturn_name, twice_name, Image};
 use crate::value::{Loss, V};
@@ -456,8 +456,12 @@ fn func_at(fs: &[Func], a: u64) -> Option<usize> {
 impl File<'_> {
     /// `World::takes`, through at most `depth` functions.
     fn taken_over(&self, a: u64, depth: u32) -> u16 {
-        let Some(f) = self.func_at(a).filter(|f| self.fs[*f].start == a && depth > 0) else {
+        if depth == 0 || self.image.import(a).is_some() {
             return 0;
+        }
+        let Some(f) = self.func_at(a).filter(|f| self.fs[*f].start == a) else {
+            // Code of no known function may use any of them.
+            return !conventional();
         };
         if let Some(r) = self.takes.borrow().get(&(a, depth)) {
             return *r;
