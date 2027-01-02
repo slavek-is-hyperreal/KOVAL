@@ -71,7 +71,9 @@ mutate selection-facts level2.rs '.push((u, ip, Some(*p)));' '.push((u, ip, Some
 mutate selection-meet flow.rs '.map(|(a, f)| (a, f | x.p))' '.map(|(a, f)| (a, f | !0 >> 1))'
 mutate no-selection level2.rs '.push((u, ip, Some(*p)));' ';'
 mutate unfollowed-resolver level2.rs '                    if !selected {' '                    if !selected && r.to == 0 {'
-mutate loader-entry level2.rs '|| loader.contains(&a)' '|| loader.contains(&0)'
+# That the loader enters a function is asked in two places (Solver::new and
+# origin.rs, outside): without the first one the second still refuses it
+# (origin-loader).
 mutate overlap level2.rs 'if n.overlap || f.unit(u).index(n.ip).is_none() {' 'if f.unit(u).index(n.ip).is_none() && n.ip == 0 {'
 mutate scratch-rdx flow.rs 'self.one_result = u.ranges.len() == 1 && self.world.resolver(u);' 'self.one_result = false;'
 mutate stray-branch analyze.rs 'if aligned && fi.is_some() {' 'if aligned && fi.is_none() {'
