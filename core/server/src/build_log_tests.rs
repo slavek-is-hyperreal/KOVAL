@@ -115,7 +115,7 @@ fn ninja_writes_the_error_after_the_step() {
     assert_eq!(first(&[log[0], missing]).as_deref(), Some(missing));
 }
 
-const OPENSSL_LIKE: &[&str] = &[
+const PACKAGE_MISSING: &[&str] = &[
     "-- Looking for connect in socket - not found",
     "-- Could NOT find Docs (missing: DOCS_EXECUTABLE)",
     "CMake Warning at CMakeLists.txt:3 (find_package):",
@@ -136,7 +136,7 @@ const OPENSSL_LIKE: &[&str] = &[
 
 #[test]
 fn cmake_says_what_is_wrong_in_the_lines_below() {
-    let said = first(OPENSSL_LIKE).unwrap();
+    let said = first(PACKAGE_MISSING).unwrap();
     assert!(said.starts_with("CMake Error at ") && said.contains("(message): Could NOT find Cipher, try"), "{said}");
     let folder = [
         "CMake Error at CMakeLists.txt:43 (add_subdirectory):",
@@ -157,7 +157,7 @@ fn cmake_says_what_is_wrong_in_the_lines_below() {
     let install = ["-- Installing: /run/in/stage/usr/lib/a.a", "CMake Error at build/cmake_install.cmake:56 (file):", "  file INSTALL cannot find \"/run/in/build/a.cmake\": No such file or", "  directory.", "", ""];
     assert_eq!(first(&install).as_deref(), Some("CMake Error at build/cmake_install.cmake:56 (file): file INSTALL cannot find 'build/a.cmake': No such file or directory."));
     // A warning is none.
-    assert_eq!(first(&OPENSSL_LIKE[..7]), None);
+    assert_eq!(first(&PACKAGE_MISSING[..7]), None);
 }
 
 #[test]
@@ -207,8 +207,8 @@ fn missing(lines: &[&str]) -> Vec<String> {
 
 #[test]
 fn packages_that_stopped_the_build_are_named() {
-    assert_eq!(missing(OPENSSL_LIKE), ["Cipher"]);
-    let config = ["CMake Error at CMakeLists.txt:9 (find_package):", OPENSSL_LIKE[3], "  asked CMake to find a package configuration file provided by \"Cipher\", but", OPENSSL_LIKE[5], ""];
+    assert_eq!(missing(PACKAGE_MISSING), ["Cipher"]);
+    let config = ["CMake Error at CMakeLists.txt:9 (find_package):", PACKAGE_MISSING[3], "  asked CMake to find a package configuration file provided by \"Cipher\", but", PACKAGE_MISSING[5], ""];
     assert_eq!(missing(&config), ["Cipher"]);
     let pkg = ["--   No package 'cipher' found", "CMake Error at /usr/share/cmake-3.31/Modules/FindPkgConfig.cmake:645 (message):", "  The following required packages were not found:", "", "   - cipher>=1.2", "   - other", "", "Call Stack (most recent call first):"];
     assert_eq!(missing(&pkg), ["cipher", "other"]);
@@ -223,7 +223,7 @@ fn packages_that_stopped_the_build_are_named() {
 
 #[test]
 fn what_a_build_does_without_or_has_is_not_missing() {
-    assert!(missing(&OPENSSL_LIKE[..7]).is_empty());
+    assert!(missing(&PACKAGE_MISSING[..7]).is_empty());
     for lines in [
         &["-- Checking for module 'cipher'", "--   Package 'cipher', required by 'virtual:world', not found", "--   No package 'cipher' found"][..],
         &["checking for cipher... no", "No package 'cipher' found"],
