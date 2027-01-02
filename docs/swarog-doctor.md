@@ -203,7 +203,8 @@ Every site (an instruction the target lacks) gets one state:
 
 - **`guarded`**: proven by the data-flow analysis below: every path to it
   passes a CPUID test of the features it needs. For a function that is called
-  through pointers a second proof is tried ("Where an address comes from").
+  through pointers a second proof is tried ("Where an address comes from"); it
+  is reported, but it does not count yet, and its sites stay `unknown`.
 - **`unguarded`**: the file has no guard mechanism at all: no ifunc symbol,
   no `IRELATIVE` relocation, no `cpuid`/`xgetbv`, no CPU-feature symbol
   (`__cpu_model`, `__cpu_indicator_init`, `std_detect`, glibc's
@@ -260,6 +261,26 @@ no CPU feature test at all).
    analysis follows them completely: a private pointer that only
    feature-tested code sets (Rust's memchr) is a guard, a table is not. What
    this leaves `unknown` gets the second proof below.
+6. **Every other way in.** The calls and jumps that are instructions are not
+   all. The file is asked for everything else that could enter a function or
+   write a flag, with the same means as in the second proof (its table below
+   lists them): words in data at any place, also in the start values of
+   thread-local data, in packed relocations, and in 32 bits; offsets, as in
+   relative tables of virtual functions; slots of the GOT that are used in
+   another way than by a plain load; dynamic symbols of any type and size; the
+   code before a function, over padding or after a call that may return; a
+   handler of exceptions in a part that the function jumps to; the personality
+   routine; bytes that are not decoded for certain. An address counts as gone
+   when it leaves what the analysis models: in a vector register, on the stack
+   as an argument, as a return address, in a register for the compilers'
+   thunks (`-mindirect-branch=thunk`, `-mretpoline`), or turned into another
+   number (a marked pointer). Such a way to the start of a function means that
+   nothing is proven there. One that leads behind the start can skip the
+   function's own tests: then nothing in that function is proven, and a flag
+   that it sets or reads is not followed.
+7. **Second returns.** After `setjmp`, `vfork` and their like, and after any
+   function that reads its own return address, nothing that was known of the
+   stack and the registers is kept.
 
 `evidence` names the facts, the branches that establish them, and the calls in
 between. For AVX and AVX-512 code `os_support_checked` says whether the test
@@ -377,8 +398,13 @@ What it assumes, beside the assumptions of the first proof:
 - The program is not moved to a lesser processor while it runs, and all cores
   can do the same.
 
-KOVAL's server does not accept this kind of evidence yet: in a build's scan
-these sites stay `unknown`, with the code `unknown_evidence`.
+**It does not count yet**, because nobody but its author has tried to break it.
+Its sites stay `unknown`, with the reason of the first proof, in the totals, for
+the exit code, in the GitHub Action and in the scan of KOVAL's server. The text
+says how many they are and what was shown; in `--json` it is in
+`sites[].origin_evidence`, and the numbers in `counts.unknown_but_origin` and
+`summary.unknown_but_origin`. One list decides it for all of them: `PROOFS` in
+`plugins/doctor/src/level2.rs`.
 
 Known misses, all reported `unknown`: glibc, shared or statically linked
 (the features are in `_dl_x86_cpu_features`, whose uses the analysis cannot
@@ -396,7 +422,11 @@ condition is never true in this file), `no_cpuid_bit`, `no_function` (code
 outside every known function, such as assembly without symbols),
 `no_feature_test` (no known function runs `cpuid`), `calling_convention` (Go,
 Haskell), `too_complex` (more than 20,000 functions take part, or the
-analysis of the file would evaluate more than 100 million instructions).
+analysis of the file would evaluate more than 100 million instructions),
+`not_complete` (something in the file could make the address of any function:
+code that computes with the address of one in a way whose result is not known,
+or that asks where it is, tables for exceptions that cannot be read,
+relocations of an unusual kind).
 
 Tests that are there but wrong are listed in `findings`, separately from the
 states:
@@ -423,9 +453,21 @@ What the analysis does not see, or assumes:
   an Intel CPU answers for a missing leaf with the data of its last one.
 - Compiled code that follows the System V calling convention and does not
   write outside its objects. 
-- 32-bit relative offsets to functions stored in data (relative vtables) are
-  not recognised as references: a function reached only so, and also through a
-  proven call, could be wrongly `guarded`.
+- What the second proof assumes about addresses ("Where an address comes from"),
+  with one difference: a word of a relative jump table that is followed is not
+  asked for what it would make with the address of another table.
+- Small numbers in writable data are not taken for distances to a flag beside
+  them.
+- An address in a register that is no argument is followed through three
+  functions that leave it there; what a function returns is in the registers of
+  the convention.
+- Functions of the C and C++ run time with reserved names (`exit`, `abort`,
+  `__stack_chk_fail`, ...) do not return; one whose code ends with a call to
+  another module does not either, because the compiler left nothing behind the
+  call. Assembly that runs on there is not seen by its callers.
+- The run-time libraries' own objects (`__cpu_model`, the cache of Rust's
+  `std_detect`) are written by their initialiser alone, whoever holds their
+  address. Without symbols they are recognised by their layout.
 - Indirect branches to the middle of an instruction, self-modifying code and
   code made at run time (JIT, packers that keep their section headers) are not
   seen. An instruction the decoder does not know (newer than its tables)
@@ -461,7 +503,7 @@ target, is instead left out of the result with a warning, unless it is asked for
 by name or nothing else would be returned ([koval-toml.md](koval-toml.md)). For each file with instructions outside the target the server runs
 the analysis in a child process (time, memory and output limits) and removes
 from the findings only the instructions **proven** (`evidence.kind` of
-`cpuid_branch` or `ifunc`; `address_origin` is not accepted). Everything else fails the build, as `unguarded` or
+`cpuid_branch` or `ifunc`; the second proof does not count). Everything else fails the build, as `unguarded` or
 `unknown` with the reason. In particular:
 
 - 32-bit files and static libraries: nothing is accepted.
@@ -519,7 +561,7 @@ included). With `--json`, one JSON document on stdout:
                                       "runtime": null, "features": ["lzcnt"],
                                       "not_followed": null}],
                    "functions_analysed": 4, "functions_not_analysable": 0},
-    "counts": {"guarded": 23, "unguarded": 0, "unknown": 0},
+    "counts": {"guarded": 23, "unguarded": 0, "unknown": 0, "unknown_but_origin": 0},
     "by_class": {"unknown": 23},
     "needs_action_by_features": {},
     "functions": [{
@@ -532,7 +574,7 @@ included). With `--json`, one JSON document on stdout:
       "hints": ["reads 0x115388, which ma_dr_flac_open(...) writes after executing cpuid"],
       "outside": 20,
       "sites": [{"mnemonic": "lzcnt", "features": ["lzcnt"], "swarog": "unknown",
-                 "count": 20, "guard": "guarded", "evidence": {"...": "..."}, "reason": null, "origin_reason": null,
+                 "count": 20, "guard": "guarded", "evidence": {"...": "..."}, "reason": null, "origin_reason": null, "origin_evidence": null,
                  "addresses": ["..."], "locations": []}]
     }],
     "findings": [{"code": "wrong_feature_test", "function": "main", "address": "0x1234",
@@ -542,7 +584,7 @@ included). With `--json`, one JSON document on stdout:
   "classes": {"lzcnt": {"class": "unknown", "llvm_features": ["lzcnt"], "rules": [],
               "opt_in_keys": [], "reasons": [], "note": "no SWARog rule requires lzcnt: ..."}},
   "summary": {"files": 13, "files_with_findings": 5, "outside": 8643,
-              "guarded": 8026, "unguarded": 0, "unknown": 617, "needs_action": 617,
+              "guarded": 8026, "unguarded": 0, "unknown": 617, "unknown_but_origin": 0, "needs_action": 617,
               "needs_action_by_class": {"lowerable": 21, "unknown": 268, "...": 0},
               "unresolved_libraries": 0, "not_analysed": 0},
   "advice": [{"action": "investigate", "file": "libmtmd.so.0", "sites": 23,
@@ -578,13 +620,18 @@ Field contract:
   mnemonic, missing feature set, state and reason; each group has its own
   `guard`, `evidence` (`null` unless guarded) and `reason` (`code` and `text`,
   `null` unless unknown). `origin_reason` (`code` and `text`) says why the
-  second proof does not help either; `null` where it was not tried. Sites with
-  the evidence `address_origin` are never in one group with others. The counts are per instruction, so a function with
+  second proof does not help either; `null` where it was not tried.
+  `origin_evidence` (the fields of `evidence`, with the kind `address_origin`)
+  is there when it does help: the group is `unknown` all the same, because that
+  proof does not count yet. Such sites are never in one group with others. The counts are per instruction, so a function with
   one proven and one unproven site adds to both;
   `addresses` and `locations` list at most 8. `features` uses the server
   scan's names (`avx2`, `sse4_1`, `lzcnt`, `avx512_vnni`), the names
   `[[swarog.exception]]` takes.
-- `evidence.kind`: `cpuid_branch`, `ifunc` or `address_origin`. All have `tests`,
+- `counts.unknown_but_origin`, `summary.unknown_but_origin`: how many of
+  `unknown` the second proof would call guarded.
+- `evidence.kind`: `cpuid_branch` or `ifunc`, in `origin_evidence`
+  `address_origin`. All have `tests`,
   `branches`, `callers` and `os_support_checked`; `ifunc` also `resolver`,
   `dispatched` and `via`, `address_origin` also `named_at`: places where the
   address is taken (otherwise `null` or empty).

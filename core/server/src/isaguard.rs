@@ -35,9 +35,9 @@ use schema::scan::{clean, Counts, Proof};
 
 /// Part of the cache key: bump when what is accepted changes, or what a cached
 /// job's metadata says about the check.
-pub const POLICY_VERSION: u32 = 6;
-/// Kinds of evidence that are a proof (`swarog_doctor::analyze::GuardEvidence`).
-pub const PROOFS: [&str; 2] = ["cpuid_branch", "ifunc"];
+pub const POLICY_VERSION: u32 = 7;
+// Kinds of evidence that are a proof: the same here as in the report.
+pub use swarog_doctor::level2::PROOFS;
 /// First argument of the server binary that runs one analysis.
 pub const SUBCOMMAND: &str = "__isa-guard";
 
@@ -556,8 +556,8 @@ mod tests {
         assert!(t.contains("UNGUARDED (no_guard:") && t.contains("vpaddd"), "{:?}", t);
     }
 
-    /// The doctor calls it guarded, and the server does not take that for a
-    /// proof (yet): the build stops as before.
+    /// The second proof holds, and nobody takes that for a proof (yet): the
+    /// build stops as before, and the record says what it would prove.
     #[test]
     fn a_proof_by_the_origin_of_an_address_is_not_accepted() {
         let d = dir("pointer");
@@ -570,8 +570,11 @@ mod tests {
         let (scans, j, p) = judged("pointer", POINTER);
         assert_eq!((j.remaining[0].outside, &j.remaining[0].by_needs), (scans[0].outside, &scans[0].by_needs));
         assert!(j.guarded.is_empty() && p.guarded.is_empty());
-        assert_eq!(j.unproven[0].reasons, [("unknown_evidence".to_string(), scans[0].outside)].into());
-        assert!(violations_text(&j.remaining).contains("guard UNKNOWN (unknown_evidence:"), "{:?}", j.remaining);
+        assert_eq!(j.unproven[0].reasons, [("address_taken".to_string(), scans[0].outside)].into());
+        let why = j.remaining[0].violations[0].reason.clone().unwrap();
+        assert!(why.starts_with("address_taken: ") && why.ends_with("; a second proof would call it guarded, but it does not count yet"), "{why}");
+        assert!(crate::tool_words::said(&why).line().is_some(), "{why}");
+        assert!(violations_text(&j.remaining).contains("guard UNKNOWN (address_taken:"), "{:?}", j.remaining);
     }
 
     /// Both proofs say why not, in sentences that the server can translate.
