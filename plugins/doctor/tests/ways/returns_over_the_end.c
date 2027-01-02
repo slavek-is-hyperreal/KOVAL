@@ -4,7 +4,7 @@
 // call too, returns for it.
 #include "ways.h"
 KEEP void helper(void) { static volatile int n; n++; }
-__asm__(".text\n.type before,@function\nbefore: push %rbx\ncall helper\npop %rbx\ncall helper\n.size before,.-before\n"
+__asm__(".text\n.type before,@function\nbefore: cmpl $0,have(%rip)\npush %rbx\ncall helper\npop %rbx\ncall helper\n.size before,.-before\n"
         ".type behind,@function\nbehind: ret\n.size behind,.-behind\n.fill 80,1,0xcc\n");
 CODE(target, "vpaddd %ymm0,%ymm0,%ymm0\nret");
 void before(void);
