@@ -541,9 +541,9 @@ fn a_real_vm_gives_the_same_with_the_plugin_as_with_the_image() {
             check(d.status == "failed" && d.error.contains(code), format!("{what}: {} {}", d.status, d.error));
             // A plugin of the language says in its own words that the build failed, with
             // SWARog or without; the rest is the same.
-            let own = "C/C++ build failed: the plugin c 0.1.0 says: the build ended with status 2\n";
+            let own = "C/C++ build failed: the plugin c 0.1.0 says: the build ended with status 2";
             check(d.error.contains(own) == (plugins[1].is_some() && d.error.contains("KV-B0003")), format!("{what}: who says it: {}", d.error));
-            let error = d.error.replace(own, "C/C++ build with SWARog failed in the sandbox (exit Some(2)):\n");
+            let error = d.error.replace(own, "C/C++ build with SWARog failed in the sandbox (exit Some(2))");
             return (Vec::new(), String::new(), r, error.replace(&d.id, "JOB"));
         }
         if d.status != "done" {

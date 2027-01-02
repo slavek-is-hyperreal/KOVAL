@@ -294,6 +294,60 @@ fn check_destination(root: &Path, rel: &str) -> Result<(), Said> {
     Ok(())
 }
 
+/// The submodules of a checkout whose directories are there and empty, which is
+/// how git leaves them when nobody fetches them: path and line of
+/// `.gitmodules`. None at all when [`fetch_submodules`] would refuse the file
+/// or an entry of it, or when it is written in a way that only git reads.
+pub fn not_fetched(root: &Path) -> Vec<(String, u32)> {
+    let Ok(Some(text)) = crate::worker::read_project_file(&root.join(".gitmodules")) else { return Vec::new() };
+    let entries = plain_entries(&text).filter(|e| e.len() <= MAX_SUBMODULES).unwrap_or_default();
+    let refused = |(s, _): &(GmSection, u32)| {
+        let (Some(path), Some(url)) = (&s.path, &s.url) else { return true };
+        validate_path(path).is_err() || validate_url(url).is_err() || s.update.as_ref().is_some_and(|u| u != "checkout")
+    };
+    if entries.iter().any(refused) {
+        return Vec::new();
+    }
+    let empty = |path: &str| check_destination(root, path).is_ok() && std::fs::symlink_metadata(root.join(path)).is_ok_and(|m| m.is_dir());
+    entries.into_iter().filter_map(|(s, line)| Some((s.path?, line))).filter(|(path, _)| empty(path)).collect()
+}
+
+/// The sections of a `.gitmodules` as git itself writes it, each with the line
+/// of its path; `None` for anything else.
+fn plain_entries(text: &str) -> Option<Vec<(GmSection, u32)>> {
+    let mut out: Vec<(GmSection, u32)> = Vec::new();
+    for (n, line) in (1u32..).zip(text.lines()) {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with(['#', ';']) {
+            continue;
+        }
+        if line.starts_with('[') {
+            line.strip_prefix("[submodule \"")?.strip_suffix("\"]")?;
+            out.push((GmSection::default(), n));
+            continue;
+        }
+        let (key, value) = line.split_once('=')?;
+        let value = value.trim();
+        if value.contains(['"', '\\', '#', ';']) {
+            return None;
+        }
+        let (section, at) = out.last_mut()?;
+        let slot = match key.trim().to_ascii_lowercase().as_str() {
+            "path" => {
+                *at = n;
+                &mut section.path
+            }
+            "url" => &mut section.url,
+            "update" => &mut section.update,
+            _ => continue,
+        };
+        if slot.replace(value.to_string()).is_some() {
+            return None;
+        }
+    }
+    Some(out)
+}
+
 /// Test and production knobs of the fetch.
 pub struct Opts {
     pub check_url: fn(&str) -> Result<(), Said>,

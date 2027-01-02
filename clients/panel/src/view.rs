@@ -265,10 +265,11 @@ pub fn tokens(list: &[TokenRecord]) -> Patch {
     }
 }
 
-/// Why the build failed, in one line. "cancelled on request" only repeats the status.
+/// Why the build failed, in one line, which ends with the build's own words
+/// when its log has them. "cancelled on request" only repeats the status.
 pub fn error(s: &JobStatusView, l: Lang) -> String {
     let said = s.reason(true).filter(|_| s.status.status != "cancelled").map(|t| t.show(l)).unwrap_or_default();
-    clean(said.lines().find(|l| !l.trim().is_empty()).unwrap_or(""), 150)
+    clean(said.lines().find(|l| !l.trim().is_empty()).unwrap_or(""), 400)
 }
 
 /// The facts above the log of one build.

@@ -206,6 +206,8 @@ impl In {
                 "configuration_name" => text!("the name of a configuration of the project"),
                 "build_file_below_root" => text!("the build file lies in this folder"),
                 "library_not_returned" => text!("a library that the program needs is not in the result"),
+                "assembly_switch" => text!("the project's own assembly, which SWARog cannot change"),
+                "submodules_not_fetched" => text!("the project's git submodules were not fetched; their folders were empty"),
                 other => koval_client::lang::Text::verbatim(clean(other, 60)),
             };
             out.push(self.say(text!("  {field} = {value}: {why}", field = clean(word(i, "field"), 30), value = quoted(word(i, "value")), why)));

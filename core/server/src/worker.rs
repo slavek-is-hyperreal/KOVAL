@@ -903,7 +903,11 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
     // The places SWARog left in assembly files, read before the build is thrown away.
     let left_in_assembly = |dir: &Path| {
         let r = swarog::read_reports(dir);
-        r.assembly.map(|a| a.left_text()).unwrap_or_default() + &r.inline_assembly.map(|a| a.left_text()).unwrap_or_default()
+        let files = r.assembly.map(|a| a.left_text()).unwrap_or_default();
+        if !files.is_empty() {
+            crate::suggest::note_left_in_assembly(v.meta_dir);
+        }
+        files + &r.inline_assembly.map(|a| a.left_text()).unwrap_or_default()
     };
     let run = |vm_id: &str, with_swarog: bool| {
         let built = run(vm_id, with_swarog)?;
@@ -1379,6 +1383,27 @@ pub(crate) fn plugin_verdict(who: &Said, entry: &str, res: &crate::sandbox::VmRe
     }
 }
 
+/// What the log of a failed build adds to its message: the first error, marked
+/// as the build's words, and packages that were not there.
+fn own_words(log: &str, checkout: &Path) -> Said {
+    let mut out = Said::default();
+    if let Some(line) = crate::build_log::first_error(log) {
+        out.push(said!(". The build's own words: \"{line}\"", line));
+    }
+    // One that the project brings as a submodule, which was not fetched, is not
+    // for the image to have (`suggest` names the option).
+    let plain = |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let submodules: Vec<String> = crate::submodules::not_fetched(checkout).iter().map(|(path, _)| plain(path.rsplit('/').next().unwrap_or(path))).collect();
+    let mut names = crate::build_log::not_found(log);
+    names.retain(|n| !submodules.contains(&plain(n)));
+    if !names.is_empty() {
+        let names = names.join(", ");
+        out.push("\n");
+        out.push(said!("The build stopped because it did not find \"{names}\" (so its log calls it). The build image does not have it, and no option of KOVAL adds it today.", names));
+    }
+    out
+}
+
 /// Saves the log of a VM run and turns a failed guest build into an error
 /// (`KV-B0003` when SWARog refused something).
 pub(crate) fn finish_vm_run(
@@ -1437,18 +1462,24 @@ pub(crate) fn finish_vm_run(
         } else {
             String::new()
         };
-        let message = said!("{code}{what}{how} failed in the sandbox (exit {status}):\n{log}", code, what, how = if with_swarog { said!(" with SWARog") } else { Said::default() }, status = format!("{:?}", res.guest_exit), log = truncate_stderr(&res.guest_log));
+        let message = |own: &Said| said!("{code}{what}{how} failed in the sandbox (exit {status}){own}\n{log}", code, what, how = if with_swarog { said!(" with SWARog") } else { Said::default() }, status = format!("{:?}", res.guest_exit), own, log = truncate_stderr(&res.guest_log));
         if (cfg.pass.is_some() || !cfg.blocks.is_empty()) && res.guest_exit == Some(crate::sandbox::DISK_EXIT) {
             // Said by the guest's first program, before anything of the project;
             // another try would end the same.
-            return Err(RunError::from(message));
+            return Err(RunError::from(message(&Said::default())));
         }
         // Without an exit status the guest never got to the end of the build.
-        let (message, broken) = match verdict {
-            Some(Err((said, broken))) => (said!("{code}{what} failed: {said}\n{log}", code, what, said, log = truncate_stderr(&res.guest_log)), broken),
-            _ => (message, false),
+        let infrastructure = res.guest_exit.is_none() || matches!(verdict, Some(Err((_, true))));
+        // Lists show the first line of a message: it says what the build said.
+        let own = if infrastructure { Said::default() } else { own_words(&res.guest_log, v.build_dir) };
+        if !infrastructure && vm_id == v.job.id {
+            crate::suggest::note_failed(v.meta_dir);
+        }
+        let message = match verdict {
+            Some(Err((said, _))) => said!("{code}{what} failed: {said}{own}\n{log}", code, what, said, own, log = truncate_stderr(&res.guest_log)),
+            _ => message(&own),
         };
-        return Err(RunError { message, infrastructure: broken || res.guest_exit.is_none() });
+        return Err(RunError { message, infrastructure });
     }
     Ok(VmRun { out_dir: res.out_dir, work, needs: None })
 }
@@ -4523,6 +4554,29 @@ fn main() {
         assert!(lost(Err("build timed out after 60 s".to_string())));
         assert!(lost(ended(None)));
         assert!(!lost(ended(Some(2))));
+
+        // What a failed build says stands in the first line, as its own words.
+        let log = "cc -c a.c\n/run/in/src/a.c:3:5: error: unknown type name 'word' \"x\"\nmake: *** [Makefile:2: a.o] Error 1\n";
+        let cmake = "CMake Error at x.cmake:233 (message):\n  Could NOT find Cipher (missing: CIPHER_LIBRARY)\n\n-- Configuring incomplete, errors occurred!\n";
+        let message = |guest_exit, guest_log: &str| {
+            let run = crate::sandbox::VmResult { out_dir: root.join("out"), guest_exit, guest_log: guest_log.to_string(), answer: None };
+            finish_vm_run(&cfg, &v, &job.id, false, Ok(run), "build").err().expect("an error").message
+        };
+        let said = message(Some(2), log);
+        assert_eq!(said.lines().next(), Some("build failed in the sandbox (exit Some(2)). The build's own words: \"a.c:3:5: error: unknown type name 'word' 'x'\""));
+        assert!(said.line().unwrap().pl.lines().next().unwrap().ends_with("Słowa samego budowania: „a.c:3:5: error: unknown type name 'word' 'x'”"), "{said:?}");
+        assert!(!said.contains("does not have it"));
+        // No error that is known: nothing is made up. The end of the VM itself is not the project's.
+        assert_eq!(message(Some(2), "checking a... no\nbye\n").lines().next(), Some("build failed in the sandbox (exit Some(2))"));
+        assert_eq!(message(None, log).lines().next(), Some("build failed in the sandbox (exit None)"));
+        // A package that the image lacks gets a sentence, in both languages.
+        let said = message(Some(1), cmake);
+        assert!(said.lines().nth(1).unwrap().contains("did not find \"Cipher\"") && said.lines().nth(1).unwrap().contains("no option of KOVAL adds it"), "{said:?}");
+        assert!(said.line().unwrap().pl.contains("nie znalazło „Cipher”"), "{said:?}");
+        // One that the project has as a submodule, which was not fetched, is another matter.
+        std::fs::write(root.join(".gitmodules"), "[submodule \"cipher\"]\n\tpath = deps/cipher\n\turl = https://example.com/cipher.git\n").unwrap();
+        std::fs::create_dir_all(root.join("deps/cipher")).unwrap();
+        assert!(!message(Some(1), cmake).contains("does not have it"));
         std::fs::remove_dir_all(&root).ok();
     }
 

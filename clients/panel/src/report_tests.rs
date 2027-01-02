@@ -10,7 +10,7 @@ pub(super) fn known() -> Value {
             "unread": {"total": 3, "notable": 1, "files": [{"file": "run.sh", "kind": "script", "reason": "script"}]}, "warnings": ["look here"],
             "guest_report": {"assembly": {"replaced": 3, "refused": 1, "sites": [{"file": "a.S", "line": 7, "instruction": "shlx", "action": "replaced", "count": 3}, {"file": "a.S", "line": 9, "instruction": "tzcnt", "action": "refused", "reason": "it writes the stack pointer", "count": 1}], "files_not_read": [{"file": "b.S", "reason": "too long"}]},
                 "inline_assembly": {"replaced": 0, "refused": 1, "sites": [{"file": "c.c", "line": 0, "instruction": "vpaddd", "action": "refused", "reason": "no rule", "count": 2}]}}},
-        "suggestions": {"items": [{"field": "cmake_args", "value": "-DX_AVX2=OFF", "reason": "feature_switch"}], "downloads": []}}})
+        "suggestions": {"items": [{"field": "cmake_args", "value": "-DX_AVX2=OFF", "reason": "feature_switch"}, {"field": "submodules", "value": "true", "reason": "submodules_not_fetched"}, {"field": "meson_args", "value": "-Dasm=false", "reason": "assembly_switch"}], "downloads": []}}})
 }
 
 async fn whole(r: &Rig) -> String {
@@ -39,7 +39,7 @@ async fn the_report_names_what_was_not_replaced_and_what_nobody_read() {
     look("report", &r.now(1));
     let all = whole(&r).await;
     for words in ["BLOCKED", "NOT ALL OF IT", "scanner doctor 0.1.0", "from the plugin swarog 0.1.0", "7 instructions that this processor lacks", "NOT PROVEN", "avx2 2", "\"run.sh\" (script)",
-        "\"a.S\":9: tzcnt stays", "\"b.S\" was not read; the build says: \"too long\"", "\"c.c\": vpaddd stays, 2 times; the build says: \"no rule\"", "-DX_AVX2=OFF", "MAY help", "Warning: look here"] {
+        "\"a.S\":9: tzcnt stays", "\"b.S\" was not read; the build says: \"too long\"", "\"c.c\": vpaddd stays, 2 times; the build says: \"no rule\"", "-DX_AVX2=OFF", "MAY help", "git submodules were not fetched", "which SWARog cannot change", "Warning: look here"] {
         assert!(all.contains(words), "{words}: {all}");
     }
     assert!(!all.contains("shlx") && !all.contains('\u{202e}') && !all.contains("stolen\" now"), "{all}");

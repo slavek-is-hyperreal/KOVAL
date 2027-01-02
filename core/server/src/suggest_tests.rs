@@ -393,10 +393,10 @@ fn a_reached_limit_ends_the_whole_walk() {
     let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
     let root = tree(&files);
     // Twenty directories and five of their files.
-    let w = walk(&root, &Limits { entries: 25, ..LIMITS }, Instant::now());
+    let w = walk(&root, &Limits { entries: 25, ..LIMITS }, Instant::now(), is_code);
     assert_eq!((w.cut, w.found.len()), (true, 5));
     assert!(w.opened <= 7, "{} directories opened", w.opened);
-    let w = walk(&root, &LIMITS, Instant::now());
+    let w = walk(&root, &LIMITS, Instant::now(), is_code);
     assert_eq!((w.cut, w.found.len(), w.opened), (false, 20, 21));
 }
 
@@ -408,6 +408,142 @@ fn processors_and_features_are_told_apart() {
     let names: Vec<String> = ["HASWELL", "SANDYBRIDGE", "NEHALEM", "ZEN", "BULLDOZER"].map(String::from).into();
     assert_eq!(best_cpu(names.iter(), &set(IVY)).map(String::as_str), Some("SANDYBRIDGE"));
     assert_eq!(best_cpu(names.iter(), &set(WESTMERE)).map(String::as_str), Some("NEHALEM"));
+}
+
+const OPTIONS: &str = "# option('not_avx2', type : 'boolean')\n\
+    option('enable_asm', type : 'boolean', value : true,\n  description : 'Assembly (x86), if there is # any')\n\
+    option('asm_tests', type : 'boolean', value : true)\n\
+    option('tool', type : 'combo', choices : ['avx2', 'none'], value : 'avx2')\n";
+
+fn with(mut files: Vec<(&'static str, &str)>, more: &[(&'static str, &'static str)]) -> std::path::PathBuf {
+    files.extend(more.iter().copied());
+    tree(&files)
+}
+
+#[test]
+fn options_of_meson_for_features_the_cpu_lacks_are_turned_off() {
+    let options = "option('avx2', type : 'feature', description : 'Say \\'avx2\\', or )')\n\
+        option(\n  'with-avx512',\n  value : 'auto', type : 'feature')\n\
+        option('use_fma', type: 'boolean')\n\
+        option('disable_xop', type : 'boolean', value : false)\n\
+        option('no_bmi2', type : 'boolean')\n\
+        option('cpu_dispatch', type : 'boolean', value : true)\n\
+        option('avx', type : 'feature')\n\
+        option('avx512_bf16', type : 'feature', value : 'disabled')\n\
+        option('avx_vnni', type : 'boolean', value : true, deprecated : true)\n\
+        option('fma4_level', type : 'integer', value : 3)\n\
+        option('simd_kind', type : 'combo', choices : ['avx2'], value : 'avx2')\n\
+        option('x;avx2', type : 'boolean')\n";
+    // A configure script and a Makefile beside it are not what is built.
+    let more = [("meson.build", "project('made-up', 'c')\n"), ("configure", "#!/bin/sh\n# --disable-avx2\n"), ("Makefile", "ifdef USE_AVX2\nendif\nUSE_AVX2 = 1\n")];
+    let wanted = ["-Davx2=disabled", "-Dwith-avx512=disabled", "-Duse_fma=false", "-Ddisable_xop=true"].map(|v| format!("meson_args {v}"));
+    for name in ["meson.options", "meson_options.txt"] {
+        let s = ask(&with(vec![(name, options)], &more), &job(IVY), &["avx2"], REFUSED, "");
+        assert_eq!(values(&s), [&["meson_args -Dcpu_dispatch=false".to_string()][..], &wanted].concat(), "{name}");
+        let s = s.unwrap();
+        assert_eq!((s.items[2].file.as_deref(), s.items[2].line), (Some(name), Some(3)));
+        assert_eq!(s.tables["c"]["meson_args"].as_array().unwrap().len(), 5, "{}", s.tables);
+    }
+    let root = with(vec![("meson.options", options)], &more);
+    // Nothing was refused; and what the person gave stays.
+    assert!(ask(&root, &job(IVY), &[], "C/C++ build failed", "").is_none());
+    let mut given = job(IVY);
+    given.options.meson_args = vec!["-Davx2=enabled".into()];
+    let s = ask(&root, &given, &["avx2"], REFUSED, "").unwrap();
+    assert!(s.request.options.meson_args[0] == "-Davx2=enabled" && !s.items.iter().any(|i| i.value.starts_with("-Davx2=")));
+    // Options of a part of the project are not those of the project, and
+    // without meson.build nothing is built with Meson.
+    assert!(ask(&with(vec![("sub/meson.options", options)], &more), &job(IVY), &["avx2"], REFUSED, "").is_none());
+    assert!(!values(&ask(&tree(&[("meson.options", options), ("Makefile", "all:\n")]), &job(IVY), &["avx2"], REFUSED, "")).iter().any(|v| v.contains("meson")));
+    // Cut in the middle, or no text of Meson at all.
+    for cut in (0..options.len()).step_by(7) {
+        meson_switches(&[Source { path: "meson.options".into(), depth: 0, text: options[..cut].into() }]);
+    }
+}
+
+/// Refused functions, as the scan names them.
+fn refused(root: &Path, functions: &[&str], left_in_assembly: bool) -> Option<Suggestions> {
+    let refused = functions.iter().map(|f| Refused { file: "lib/x.so".into(), function: f.to_string(), needs: "avx2".into() }).collect();
+    let note = Note { needs: set("avx2"), refused, left_in_assembly, ..Default::default() };
+    work_out(&Facts { job: &job(IVY), root, note, failed: Some((REFUSED, "")), builder: set(IVY), limits: &LIMITS })
+}
+
+#[test]
+fn the_switch_for_the_assembly_is_named_when_the_refused_code_is_assembly() {
+    let build = ("meson.build", "project('made-up', 'c')\n");
+    let nasm = ("src/x86/filter.asm", "%macro LOW 2\ncglobal low_%1_%2_rows, 4, 7\n%endmacro\ncglobal blend_16x16, 5, 7\nglobal plain_sum\nplain_sum:\n.loop:\n");
+    let c = ("src/filter.c", "void blend_other_avx2(void) { }\n");
+    let root = with(vec![("meson_options.txt", OPTIONS)], &[build, nasm, c]);
+    for f in ["blend_16x16", "mu_blend_16x16_avx2", "mu_low_8x8_h_rows_avx512icl", "plain_sum"] {
+        let s = refused(&root, &["main", f], false);
+        assert_eq!(values(&s), ["meson_args -Denable_asm=false"], "{f}");
+        assert_eq!(s.unwrap().items[0].reason, "assembly_switch");
+    }
+    // Code of C, or of names that only look alike.
+    for f in ["blend_other_avx2", "blend_16x16_avx2_more_c", "xblend_16x16", "mu_plain_sum_avx2", "main", "low_rows", "?"] {
+        assert!(refused(&root, &[f], false).is_none(), "{f}");
+    }
+    // Nothing was refused by name: nothing is known of where it comes from.
+    assert!(ask(&root, &job(IVY), &["avx2"], REFUSED, "").is_none());
+    // An option for the feature itself is the smaller change.
+    let both = format!("{OPTIONS}option('avx2', type : 'feature')\n");
+    assert_eq!(values(&refused(&with(vec![("meson_options.txt", &both)], &[build, nasm]), &["blend_16x16"], false)), ["meson_args -Davx2=disabled"]);
+
+    // SWARog reads sources of the GNU assembler: only when it left something.
+    let gas = with(vec![("meson_options.txt", OPTIONS)], &[build, ("src/sum.S", ".globl gas_sum\ngas_sum:\n  vpaddd %ymm0, %ymm0, %ymm0\n")]);
+    assert!(refused(&gas, &["gas_sum"], false).is_none());
+    assert_eq!(values(&refused(&gas, &["gas_sum"], true)), ["meson_args -Denable_asm=false"]);
+    assert!(refused(&gas, &["other_sum"], true).is_none());
+}
+
+const MODULES: &str = "[submodule \"deps/one\"]\n\tpath = deps/one\n\turl = https://example.com/one.git\n\tbranch = main\n\
+    # a remark\n[submodule \"two\"]\n\tpath = deps/two\n\turl = https://example.com/two.git\n";
+
+#[test]
+fn an_empty_submodule_of_a_failed_build_is_named() {
+    let root = tree(&[("CMakeLists.txt", "project(x)\n"), (".gitmodules", MODULES), ("deps/one/a.c", ""), ("sub/CMakeLists.txt", "project(y)\n")]);
+    std::fs::create_dir(root.join("deps/two")).unwrap();
+    let asked = |root: &Path, job: &Job, note: Note| work_out(&Facts { job, root, note, failed: Some(("C/C++ build failed", "")), builder: set(IVY), limits: &LIMITS });
+    let failed = || Note { failed: true, ..Default::default() };
+    let s = asked(&root, &job(IVY), failed()).unwrap();
+    assert_eq!((s.items.len(), s.items[0].field.as_str(), s.items[0].value.as_str(), s.items[0].reason.as_str()), (1, "submodules", "true", "submodules_not_fetched"));
+    assert_eq!((s.items[0].file.as_deref(), s.items[0].line, s.request.options.submodules), (Some(".gitmodules"), Some(7), Some(true)));
+    assert_eq!(s.tables["source"]["submodules"], true, "{}", s.tables);
+    // Named from the root of the repository, whatever directory is built.
+    let mut below = job(IVY);
+    below.options.source_dir = Some("sub".into());
+    assert_eq!(asked(&root, &below, failed()).unwrap().items[0].file.as_deref(), Some(".gitmodules"));
+
+    // The build did not fail: the scan refused it, a limit ended it, or it is done.
+    assert!(asked(&root, &job(IVY), Note::default()).is_none());
+    assert_eq!(finished(Some("{}".into()), &job(IVY), &root, Note::default(), set(IVY)).as_deref(), Some("{}"));
+    // The person, or the project, has said what to do.
+    for on in [true, false] {
+        let mut given = job(IVY);
+        given.options.submodules = Some(on);
+        assert!(asked(&root, &given, failed()).is_none(), "{on}");
+    }
+    std::fs::write(root.join("koval.toml"), "[source]\nsubmodules = true\n").unwrap();
+    assert!(asked(&root, &job(IVY), failed()).is_none());
+    std::fs::remove_file(root.join("koval.toml")).unwrap();
+    // One that is there, or was taken out of the tree.
+    std::fs::write(root.join("deps/two/b.c"), "").unwrap();
+    assert!(asked(&root, &job(IVY), failed()).is_none());
+    std::fs::remove_dir_all(root.join("deps/two")).unwrap();
+    assert!(asked(&root, &job(IVY), failed()).is_none());
+    std::fs::create_dir(root.join("deps/two")).unwrap();
+    assert!(asked(&root, &job(IVY), failed()).is_some());
+    // The option would only end in a refusal: another kind of address or path.
+    for (from, to) in [("https://example.com/one.git", "git@example.com:one.git"), ("https://example.com/one.git", "../one.git"), ("deps/one\n", "../one\n"), ("branch = main", "update = !reboot"), ("# a remark", "nonsense")] {
+        std::fs::write(root.join(".gitmodules"), MODULES.replacen(from, to, 1)).unwrap();
+        assert!(asked(&root, &job(IVY), failed()).is_none(), "{to}");
+    }
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(root.join(".gitmodules")).unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", root.join(".gitmodules")).unwrap();
+        assert!(asked(&root, &job(IVY), failed()).is_none());
+    }
 }
 
 /// Not a check: prints what is suggested for the checkouts named in
@@ -422,6 +558,12 @@ fn probe_real_sources() {
             let done = finished(Some("{}".into()), &job(flags), root, Note::default(), set(IVY)).unwrap();
             let refused = ask(root, &job(flags), &["avx2", "bmi2", "lzcnt"], REFUSED, "");
             println!("{dir} [{what}] done: {done:.400}\n{dir} [{what}] refused: {:#?}", refused);
+        }
+        println!("{dir}: submodules {:?}", crate::submodules::not_fetched(root));
+        let names = assembly_names(&read_assembly(root, &LIMITS).0);
+        println!("{dir}: {} names in assembly", names.len());
+        for f in std::env::var("KOVAL_PROBE_FUNCTIONS").unwrap_or_default().split(',').filter(|f| !f.is_empty()) {
+            println!("{dir}: {f} {}", names.iter().any(|n| n.is(f)));
         }
         println!("{dir}: {:?}", start.elapsed());
     }
