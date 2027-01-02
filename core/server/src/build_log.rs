@@ -16,6 +16,9 @@ const LINE_MAX: usize = 200;
 const NEAR: usize = 40;
 /// Most packages that are named, and the longest name.
 const MAX_MISSING: usize = 4;
+/// Tools that a block of the server can bring (`[image] blocks`): of these it is
+/// not true that no option adds them.
+const IN_BLOCKS: &[&str] = &["meson", "ninja", "nasm"];
 const NAME_MAX: usize = 64;
 
 fn lines_of(log: &str) -> Vec<String> {
@@ -162,8 +165,8 @@ fn first_of(lines: &[String], last: usize) -> usize {
     first
 }
 
-/// The error that stopped `make`, whose last word is the line `end`.
-fn of_make(lines: &[String], end: usize) -> Option<String> {
+/// The line of the error that stopped `make`, whose last word is the line `end`.
+fn of_make(lines: &[String], end: usize) -> Option<usize> {
     // From the outer make to the inner one that failed first: each says it
     // right after the one it has called. Errors of an earlier make, which the
     // build passed over, are not in this chain.
@@ -183,7 +186,7 @@ fn of_make(lines: &[String], end: usize) -> Option<String> {
         }
     }
     if gave.own {
-        return Some(shown(&lines[at]));
+        return Some(at);
     }
     let near = |most: usize, ok: &dyn Fn(&Error) -> bool| (at.saturating_sub(most)..at).rev().find(|i| error_of(&lines[*i]).is_some_and(|e| ok(&e)));
     let found = match lines[at].ends_with("Error 127") {
@@ -191,43 +194,37 @@ fn of_make(lines: &[String], end: usize) -> Option<String> {
         false => near(NEAR, &|e| *e != Error::NoProgram).map(|i| first_of(lines, i)),
     };
     // Without an error in a known form: which step of the build failed.
-    Some(found.map_or_else(|| shown(&lines[at]), |i| said_at(lines, i)))
+    Some(found.unwrap_or(at))
 }
 
 /// The error of the first step that failed under ninja, which writes the output
 /// of a step in one piece, after `FAILED:`.
-fn of_ninja(lines: &[String], end: usize) -> Option<String> {
+fn of_ninja(lines: &[String], end: usize) -> Option<usize> {
     let before = lines[..end].iter().rposition(|l| l.starts_with("ninja: build stopped: ")).map_or(0, |i| i + 1);
     let failed = (before..end).find(|i| lines[*i].starts_with("FAILED: "))?;
     let next = |l: &String| l.starts_with("FAILED: ") || l.strip_prefix('[').is_some_and(|r| r.split(['/', ']']).next().is_some_and(number));
     let until = (failed + 1..end).find(|i| next(&lines[*i])).unwrap_or(end);
-    let found = (failed + 1..until).find(|i| error_of(&lines[*i]).is_some());
-    Some(found.map_or_else(|| shown(&lines[failed]), |i| said_at(lines, i)))
+    Some((failed + 1..until).find(|i| error_of(&lines[*i]).is_some()).unwrap_or(failed))
 }
 
 fn cargo_gave_up(line: &str) -> bool {
     line.starts_with("error: could not compile ") || line.starts_with("error: failed to run custom build command ")
 }
 
-/// The first error that rustc or cargo says, with the place it names.
-fn of_cargo(lines: &[String]) -> Option<String> {
-    let says = |l: &String| l.starts_with("error[") || (l.starts_with("error: ") && !l.starts_with("error: aborting due to "));
-    let i = lines.iter().position(says)?;
-    let place = lines[i + 1..].iter().take(3).find_map(|l| l.trim_start().strip_prefix("--> "));
-    Some(shown(&place.map_or_else(|| lines[i].clone(), |p| format!("{} ({p})", lines[i]))))
+fn of_cargo(lines: &[String]) -> Option<usize> {
+    lines.iter().position(|l| l.starts_with("error[") || (l.starts_with("error: ") && !l.starts_with("error: aborting due to ")))
 }
 
-/// The first line of the log of a failed build that is really the error, as one
-/// short line of the build's own words.
-pub fn first_error(log: &str) -> Option<String> {
-    let lines = lines_of(log);
+/// The line of the error that ended the build, and the last line that can
+/// belong to the same failure.
+fn what_ended_it(lines: &[String]) -> Option<(usize, usize)> {
     let last = |is: &dyn Fn(&String) -> bool| lines.iter().rposition(is);
     // Each tool that stops says so at the end. What the build went on after is
     // not why it failed: the last word counts, and only near the end.
     let ends = [
         (last(&|l| gave_up(l).is_some_and(|g| g.level == 0)), 0),
         (last(&|l| l.starts_with("ninja: build stopped: ")), 1),
-        (last(&|l| l == "-- Configuring incomplete, errors occurred!"), 2),
+        (last(&|l| l == INCOMPLETE), 2),
         (last(&|l| cargo_gave_up(l)), 3),
         (last(&|l| matches!(error_of(l), Some(Error::CMake | Error::Stops))), 4),
     ];
@@ -236,13 +233,31 @@ pub fn first_error(log: &str) -> Option<String> {
     if lines.len() - end > if which == 4 { 4 * NEAR } else { NEAR } {
         return None;
     }
-    match which {
-        0 => of_make(&lines, end),
-        1 => of_ninja(&lines, end),
-        2 => lines.iter().position(|l| error_of(l) == Some(Error::CMake)).map(|i| said_at(&lines, i)),
-        3 => of_cargo(&lines),
-        _ => Some(said_at(&lines, first_of(&lines, end))),
-    }
+    let first = match which {
+        0 => of_make(lines, end)?,
+        1 => of_ninja(lines, end)?,
+        2 => {
+            // Of this run of CMake, not of one that the build passed over.
+            let start = lines[..end].iter().rposition(|l| l == INCOMPLETE || l.starts_with("-- Configuring done")).map_or(0, |i| i + 1);
+            (start..end).find(|i| error_of(&lines[*i]) == Some(Error::CMake))?
+        }
+        3 => of_cargo(lines)?,
+        _ => first_of(lines, end),
+    };
+    Some((first, if which == 4 { lines.len() - 1 } else { end }))
+}
+
+/// How CMake ends a configuration that failed.
+const INCOMPLETE: &str = "-- Configuring incomplete, errors occurred!";
+
+/// The first line of the log of a failed build that is really the error, as one
+/// short line of the build's own words.
+pub fn first_error(log: &str) -> Option<String> {
+    let lines = lines_of(log);
+    let (i, _) = what_ended_it(&lines)?;
+    // rustc names the place below.
+    let place = lines[i + 1..].iter().take(3).find_map(|l| l.trim_start().strip_prefix("--> ")).filter(|_| lines[i].starts_with("error"));
+    Some(place.map_or_else(|| said_at(&lines, i), |p| shown(&format!("{} ({p})", lines[i]))))
 }
 
 // ---------------------------------------------------------------------------
@@ -287,11 +302,13 @@ fn cmake_missing(text: &str) -> Vec<String> {
 
 /// The packages that stopped the build because they were not found, when CMake,
 /// pkg-config, Meson or the pkg-config test of `configure` says so itself. What a build looks for
-/// and does without is not among them, nor is a package of another version.
+/// and does without is not among them, nor what an earlier step of it missed,
+/// nor a package of another version.
 pub fn not_found(log: &str) -> Vec<String> {
     let lines = lines_of(log);
     let mut names: Vec<String> = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
+    let Some((first, last)) = what_ended_it(&lines) else { return Vec::new() };
+    for (i, line) in lines.iter().enumerate().take(last + 1).skip(first) {
         // Each name costs a look at the whole log below.
         if names.len() > 4 * MAX_MISSING {
             break;
@@ -314,7 +331,7 @@ pub fn not_found(log: &str) -> Vec<String> {
     let there = |n: &String| lines.iter().any(|l| (l.contains("has version") || l.contains("but version of")) && l.split(|c: char| !(c.is_ascii_alphanumeric() || "_.+-".contains(c))).any(|w| w == n));
     let mut out: Vec<String> = Vec::new();
     for n in names {
-        if out.len() < MAX_MISSING && !out.contains(&n) && !there(&n) {
+        if out.len() < MAX_MISSING && !out.contains(&n) && !IN_BLOCKS.contains(&n.to_ascii_lowercase().as_str()) && !there(&n) {
             out.push(n);
         }
     }

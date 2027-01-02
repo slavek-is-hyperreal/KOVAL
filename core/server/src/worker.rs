@@ -4566,6 +4566,16 @@ fn main() {
         assert_eq!(said.lines().next(), Some("build failed in the sandbox (exit Some(2)). The build's own words: \"a.c:3:5: error: unknown type name 'word' 'x'\""));
         assert!(said.line().unwrap().pl.lines().next().unwrap().ends_with("Słowa samego budowania: „a.c:3:5: error: unknown type name 'word' 'x'”"), "{said:?}");
         assert!(!said.contains("does not have it"));
+        // The same when a plugin of the language says that the build failed.
+        let mut of_plugin = cfg.clone();
+        of_plugin.entry = Some("/koval/plugin".into());
+        let answer = crate::sandbox::VmResult {
+            out_dir: root.join("out"), guest_exit: Some(1), guest_log: log.to_string(),
+            answer: koval_plugin_format::protocol::Answer::parse(br#"{"protocol":0,"status":"failed","message":{"text":"the build ended with status {status}","args":{"status":"2"}}}"#),
+        };
+        let said = finish_vm_run(&of_plugin, &v, &job.id, false, Ok(answer), "build").err().expect("an error").message;
+        assert!(said.lines().next().unwrap().ends_with("says: the build ended with status 2. The build's own words: \"a.c:3:5: error: unknown type name 'word' 'x'\""), "{said:?}");
+        assert!(said.line().unwrap().pl.lines().next().unwrap().contains("status 2. Słowa samego budowania: „a.c:3:5: error"), "{said:?}");
         // No error that is known: nothing is made up. The end of the VM itself is not the project's.
         assert_eq!(message(Some(2), "checking a... no\nbye\n").lines().next(), Some("build failed in the sandbox (exit Some(2))"));
         assert_eq!(message(None, log).lines().next(), Some("build failed in the sandbox (exit None)"));

@@ -875,7 +875,7 @@ submodule_depth = 2      # default 1: only the project's own submodules
 - The project, its submodules and its crates share one limit of size and time
   (`KV-B0011`, `source_limit`; the server's settings are in
   [development.md](development.md)).
-- When a C or C++ build fails and directories of the project's own submodules were
+- When a build fails and directories of the project's own submodules were
   empty, KOVAL suggests `--submodules=true`. Not when the option or the table was
   given already, and not when a submodule would be refused.
 - Each submodule's path, URL and commit is recorded in

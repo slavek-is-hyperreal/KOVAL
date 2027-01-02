@@ -431,18 +431,21 @@ fn options_of_meson_for_features_the_cpu_lacks_are_turned_off() {
         option('avx', type : 'feature')\n\
         option('avx512_bf16', type : 'feature', value : 'disabled')\n\
         option('avx_vnni', type : 'boolean', value : true, deprecated : true)\n\
+        option('avx512_vnni', type : 'feature', deprecated : {'true' : 'enabled', 'false' : 'disabled'})\n\
+        option('avx512_fp16', type : 'boolean', deprecated : ['true'])\n\
+        option('avx512_ifma', type : 'boolean', deprecated : 'avx2')\n\
         option('fma4_level', type : 'integer', value : 3)\n\
         option('simd_kind', type : 'combo', choices : ['avx2'], value : 'avx2')\n\
         option('x;avx2', type : 'boolean')\n";
     // A configure script and a Makefile beside it are not what is built.
     let more = [("meson.build", "project('made-up', 'c')\n"), ("configure", "#!/bin/sh\n# --disable-avx2\n"), ("Makefile", "ifdef USE_AVX2\nendif\nUSE_AVX2 = 1\n")];
-    let wanted = ["-Davx2=disabled", "-Dwith-avx512=disabled", "-Duse_fma=false", "-Ddisable_xop=true"].map(|v| format!("meson_args {v}"));
+    let wanted = ["-Davx2=disabled", "-Dwith-avx512=disabled", "-Duse_fma=false", "-Ddisable_xop=true", "-Davx512_vnni=disabled", "-Davx512_fp16=false"].map(|v| format!("meson_args {v}"));
     for name in ["meson.options", "meson_options.txt"] {
         let s = ask(&with(vec![(name, options)], &more), &job(IVY), &["avx2"], REFUSED, "");
         assert_eq!(values(&s), [&["meson_args -Dcpu_dispatch=false".to_string()][..], &wanted].concat(), "{name}");
         let s = s.unwrap();
         assert_eq!((s.items[2].file.as_deref(), s.items[2].line), (Some(name), Some(3)));
-        assert_eq!(s.tables["c"]["meson_args"].as_array().unwrap().len(), 5, "{}", s.tables);
+        assert_eq!(s.tables["c"]["meson_args"].as_array().unwrap().len(), 7, "{}", s.tables);
     }
     let root = with(vec![("meson.options", options)], &more);
     // Nothing was refused; and what the person gave stays.
@@ -526,6 +529,14 @@ fn an_empty_submodule_of_a_failed_build_is_named() {
     std::fs::write(root.join("koval.toml"), "[source]\nsubmodules = true\n").unwrap();
     assert!(asked(&root, &job(IVY), failed()).is_none());
     std::fs::remove_file(root.join("koval.toml")).unwrap();
+    // A project in Rust gets this one option, and nothing about C.
+    std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+    let meta = tree(&[("keep", "")]);
+    assert!(after_failure(&job(IVY), &root, &meta, &meta, "build failed").is_none(), "the build itself did not fail");
+    note_failed(&meta);
+    let s = after_failure(&job(IVY), &root, &meta, &meta, "build failed").unwrap();
+    assert_eq!((values(&Some(s.clone())), s.tables), (vec!["submodules true".to_string()], serde_json::json!({ "source": { "submodules": true } })));
+    std::fs::remove_file(root.join("Cargo.toml")).unwrap();
     // One that is there, or was taken out of the tree.
     std::fs::write(root.join("deps/two/b.c"), "").unwrap();
     assert!(asked(&root, &job(IVY), failed()).is_none());

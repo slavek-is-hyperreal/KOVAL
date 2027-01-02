@@ -549,6 +549,7 @@ fn meson_words(text: &str) -> Vec<(String, bool, u32)> {
 /// `feature`, in `meson.options` or, for a Meson before 1.1, `meson_options.txt`
 /// (<https://mesonbuild.com/Build-options.html>). Those that already leave
 /// their code out by default, and those marked as deprecated, are not returned.
+/// A list or a table there (`deprecated : ['x']`) is about some values only.
 fn meson_switches(files: &[Source]) -> Vec<Switch> {
     let Some(f) = ["meson.options", "meson_options.txt"].iter().find_map(|n| files.iter().find(|f| f.path == *n)) else { return Vec::new() };
     let words = meson_words(&f.text);
@@ -569,7 +570,7 @@ fn meson_switches(files: &[Source]) -> Vec<Switch> {
                     match key {
                         "type" => kind = value,
                         "value" => default = value,
-                        "deprecated" => deprecated = value != "false",
+                        "deprecated" => deprecated = !["false", "[", "{"].contains(&value),
                         _ => {}
                     }
                 }
@@ -1282,11 +1283,7 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
         }
     }
     // The project's own submodules, named from the root in any case.
-    if f.note.failed && error.is_some() && !submodules_asked(f.job, &config) {
-        if let Some((_, line)) = crate::submodules::not_fetched(f.root).first() {
-            items.push(item("submodules", "true".into(), "submodules_not_fetched", Some((".gitmodules", *line))));
-        }
-    }
+    items.extend(submodules_item(f, &config));
     incomplete |= items.len() > MAX_ITEMS;
     // What the job's own table names already is not suggested again.
     let mut named = crate::fetched::parse(config.text("fetch")).unwrap_or_default();
@@ -1325,6 +1322,40 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
         request,
         refused: f.note.refused.clone(),
         incomplete,
+    })
+}
+
+/// The option that fetches the project's submodules, when its build failed and
+/// one of their directories was empty.
+fn submodules_item(f: &Facts, config: &crate::recipe::Files) -> Option<Item> {
+    if !f.note.failed || f.failed.is_none() || submodules_asked(f.job, config) {
+        return None;
+    }
+    let (_, line) = crate::submodules::not_fetched(f.root).into_iter().next()?;
+    Some(item("submodules", "true".into(), "submodules_not_fetched", Some((".gitmodules", line))))
+}
+
+/// For a project of another language than C: submodules are fetched for every
+/// one; the other options here are those of C and C++.
+fn only_submodules(f: &Facts) -> Option<Suggestions> {
+    let config = crate::recipe::Files::new(read_toml(f.root), f.job.options.recipe.as_deref()).ok()?;
+    let (items, request) = request_with(f.job, &Default::default(), vec![submodules_item(f, &config)?])?;
+    let mut tables = crate::recipe::tables_for(&config, &[], &request.options);
+    if let Some(t) = tables.as_object_mut() {
+        t.remove("c");
+    }
+    Some(Suggestions {
+        proven: false,
+        project: f.job.project.clone(),
+        git_ref: f.job.git_ref.clone(),
+        items,
+        recipe: crate::recipe::used(&f.job.options),
+        tables,
+        downloads: Vec::new(),
+        without_submodules: Vec::new(),
+        request,
+        refused: Vec::new(),
+        incomplete: false,
     })
 }
 
@@ -1593,12 +1624,13 @@ pub fn after_failure(job: &Job, checkout: &Path, meta_dir: &Path, artifacts_dir:
     if error.starts_with("KV-G") {
         return None;
     }
-    if !checkout.is_dir() || !crate::backend::takes_build_options(checkout) {
+    if !checkout.is_dir() {
         return None;
     }
     let log = std::fs::read(crate::worker::job_log_path(artifacts_dir, &job.id)).unwrap_or_default();
     let log = String::from_utf8_lossy(&log);
-    work_out(&Facts { job, root: checkout, note: read_note(meta_dir), failed: Some((error, &log)), builder: builder_features(), limits: &LIMITS })
+    let facts = Facts { job, root: checkout, note: read_note(meta_dir), failed: Some((error, &log)), builder: builder_features(), limits: &LIMITS };
+    if crate::backend::takes_build_options(checkout) { work_out(&facts) } else { only_submodules(&facts) }
 }
 
 /// For a finished job: warnings and suggestions added to its build metadata.

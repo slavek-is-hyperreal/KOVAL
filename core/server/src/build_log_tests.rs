@@ -238,6 +238,18 @@ fn what_a_build_does_without_or_has_is_not_missing() {
     ] {
         assert!(missing(lines).is_empty(), "{lines:?}");
     }
+    // An earlier step missed a package, and something else ended the build.
+    let steps = std::iter::repeat_n("cc -c x.c", 60);
+    let compiler = ["a.c:1:1: error: unknown type name 'word'", "make: *** [Makefile:1: a.o] Error 1"];
+    let old: Vec<&str> = PACKAGE_MISSING.iter().copied().chain(steps).chain(compiler).collect();
+    assert!(missing(&old).is_empty() && first(&old).as_deref() == Some(compiler[0]));
+    let again = [PACKAGE_MISSING, &["-- The C compiler identification is GNU", "CMake Error at CMakeLists.txt:3 (message):", "  No.", "", INCOMPLETE]].concat();
+    assert!(missing(&again).is_empty() && first(&again).unwrap().ends_with("(message): No."));
+    // The same through make: a configuration inside a build is what ended it.
+    let inside = [PACKAGE_MISSING, &["make: *** [Makefile:2: part] Error 1"]].concat();
+    assert_eq!(missing(&inside), ["Cipher"]);
+    // A tool that a block brings.
+    assert!(missing(&["CMake Error at x.cmake:233 (message):", "  Could NOT find NASM (missing: NASM_EXECUTABLE)", "", INCOMPLETE]).is_empty());
     let many: Vec<String> = (0..50).map(|i| format!("meson.build:1:1: ERROR: Dependency \"p{i}\" not found")).collect();
     assert_eq!(not_found(&many.join("\n")).len(), MAX_MISSING);
 }
