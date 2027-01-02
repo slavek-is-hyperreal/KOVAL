@@ -2663,6 +2663,14 @@ msgid "a library that the program needs is not in the result"
 msgstr "w wyniku brakuje biblioteki, której program potrzebuje"
 
 #: clients/panel/src/panel/report.rs
+msgid "the project's own assembly, which SWARog cannot change"
+msgstr "własny asembler projektu, którego SWARog nie umie zmienić"
+
+#: clients/panel/src/panel/report.rs
+msgid "the project's git submodules were not fetched; their folders were empty"
+msgstr "submoduły git projektu nie zostały pobrane; ich katalogi były puste"
+
+#: clients/panel/src/panel/report.rs
 msgid "  {field} = {value}: {why}"
 msgstr "  {field} = {value}: {why}"
 

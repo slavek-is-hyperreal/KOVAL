@@ -3267,6 +3267,14 @@ msgid "puts the library into the program, which did not come with it"
 msgstr "wbudowuje w program bibliotekę, której zabrakło w wyniku"
 
 #: clients/cli/src/suggest.rs
+msgid "leaves out the project's own assembly, which SWARog cannot change"
+msgstr "pomija własny asembler projektu, którego SWARog nie umie zmienić"
+
+#: clients/cli/src/suggest.rs
+msgid "fetches the project's git submodules: their directories were empty"
+msgstr "pobiera submoduły git projektu: ich katalogi były puste"
+
+#: clients/cli/src/suggest.rs
 msgid "The command (RECIPE is the recipe you built with; add --profile FILE if you gave one):"
 msgstr "Polecenie (RECIPE to przepis, z którym budowano; dodaj --profile PLIK, jeśli był podany):"
 
